@@ -1,4 +1,4 @@
-__pycache__/
+﻿__pycache__/
 .idea/
 .vscode/
 .claude/
@@ -10,6 +10,4 @@ __pycache__/
 /script/pandoc/
 /doc/
 /test/
-/config/*.yaml
-!/config/config.example.yaml
 /data/
