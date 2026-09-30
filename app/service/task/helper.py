@@ -7,7 +7,7 @@ import httpx
 from pathlib import Path
 
 from app import shared
-from app.state import Config, State
+from app.state import State
 from .base import TaskStore
 
 
@@ -16,12 +16,9 @@ logger = logging.getLogger(__name__)
 
 class TaskWorker:
 
-    QUEUE_NAME = "channel"
-
     def __init__(
             self,
             config: str | Path,
-            queue_name: str = QUEUE_NAME,
             poll_timeout: int = 5,
     ):
         self.state = State.load_from_config_file(
@@ -30,7 +27,7 @@ class TaskWorker:
         self.store = TaskStore(
             state=self.state,
         )
-        self.queue_name = queue_name
+        self.queue_name = self.state.config.redis.name
         self.poll_timeout = max(int(poll_timeout), 1)
 
     def _add_log(

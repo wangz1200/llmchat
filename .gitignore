@@ -6,7 +6,6 @@
 /public/*
 !/public/skills/
 !/public/skills/**
-/scripts/
 /script/pandoc/
 /doc/
 /test/

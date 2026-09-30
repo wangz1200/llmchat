@@ -1,10 +1,4 @@
 """应用入口
-
-独立启动 MCP 服务：
-python script/mcp/run.py --config ./config/config.oversea.dev.yaml --workers 1
-
-用法：
-python run.py --config ./config/config.oversea.dev.yaml --workers 1
 """
 
 import argparse
