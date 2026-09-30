@@ -1,0 +1,84 @@
+root:
+  path:
+
+server:
+  host: 127.0.0.1
+  port: 9000
+  public_url: http://127.0.0.1:9000
+  secret_key: change-me
+  token_key: change-me
+  debug: false
+
+database:
+  type: postgresql
+  driver: postgresql+psycopg2
+  host: 127.0.0.1
+  port: 5432
+  user: user
+  password: change-me
+  name: llmchat
+  schema: public
+  ssl_mode: disable
+
+graph:
+  enabled: false
+  type: neo4j
+  host: 127.0.0.1
+  port: 7687
+  user: neo4j
+  password: change-me
+  name: default
+
+vector:
+  local: true
+  type: milvus
+  use_gpu: false
+  device: 0
+  host: 127.0.0.1
+  port: 19530
+  name: llmchat
+  user:
+  password:
+  collection:
+    - name: default
+      type: kb
+      dim: 2560
+
+redis:
+  host: 127.0.0.1
+  port: 6379
+  password:
+  name: llmchat-task
+
+mcp:
+  transport: http
+  host: 127.0.0.1
+  port: 15101
+  user:
+  password:
+  workers: 1
+
+embedder:
+  type: remote
+  url: http://127.0.0.1:21000/v1/embeddings
+  key: EMPTY
+  model: qwen3-embed
+  normalized: true
+
+reranker:
+  type: remote
+  url: http://127.0.0.1:22000/v1/rerank
+  key: EMPTY
+  model: qwen3-reranker
+  use_gpu: false
+  device: cpu
+  normalized: true
+
+lm:
+  - type: llm
+    name: llm
+    model: model-name
+    url: http://127.0.0.1:10000/v1
+    key: EMPTY
+    max_tokens: 8192
+    temperature: 0.7

@@ -1,0 +1,25 @@
+"""数据表集中存放目录。"""
+
+from . import base as base
+from . import dao as dao
+from .dao import (
+    ChatLogTable,
+    ChatSessionTable,
+    FileChunkTable,
+    FileTable,
+    PasswordTable,
+    TaskLogTable,
+    TaskTable,
+    UserTable,
+)
+
+__all__ = (
+    "ChatLogTable",
+    "ChatSessionTable",
+    "FileChunkTable",
+    "FileTable",
+    "PasswordTable",
+    "TaskLogTable",
+    "TaskTable",
+    "UserTable",
+)

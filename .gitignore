@@ -1,0 +1,15 @@
+__pycache__/
+.idea/
+.vscode/
+.claude/
+/app/dev/data/
+/public/*
+!/public/skills/
+!/public/skills/**
+/scripts/
+/script/pandoc/
+/doc/
+/test/
+/config/*.yaml
+!/config/config.example.yaml
+/data/
