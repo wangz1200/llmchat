@@ -102,11 +102,9 @@ public/files/{file_id}/
 - `name`：文件名称
 - `type`：业务类型，知识库通常使用 `kb`
 - `remark`：备注
-- `vector`：Milvus collection 名称，例如 `kb_dev` 或 `oversea`
+- `vector`：Milvus collection 名称，必须与所选配置中的名称完全一致
 
 上传只负责保存文件记录和文件级向量。要生成知识片段并完成知识库检索，还需要调用 `/file/parse` 和 `/file/sync`。同步流程会将文本、图片和表格生成不同类型的文件块，并写入关系库与 Milvus。
-
-当前 `doc/审计局` 目录包含审计局相关文档。批量导入时建议将 `remark` 统一设置为 `审计局`，并使用当前配置对应的 collection，例如开发环境的 `kb_dev`。
 
 ## Skill 与 MCP
 
@@ -134,6 +132,17 @@ MCP 提供可组合的基础工具：
 
 具体业务流程由 Chat、Skill 或 Task 编排，不在 MCP 中实现完整业务模型。
 
+### 知识库检索流程
+
+启用 `kb` 后，`kb-qa` Skill 让模型通过 `vector.search_vector` 检索知识库。工具参数包括：
+
+- `vector`：配置中已存在的 Milvus collection 名称。
+- `score`：Milvus 相似度检索阈值。
+- `types`：可选内容类型，如 `file.text`、`file.image`、`file.table`；不传时不按类型过滤。
+- `limit`：最终返回的 XML 文档块数，默认 `5`；设为 `0` 返回全部。
+
+正文检索会先对命中的子 chunk 回查父 chunk，使用父级完整文本并按父级去重。随后按文档和内容类型合并片段，块内按 `chunk_id` 升序拼接；reranker 对合并后的文档块排序，再应用 `limit`。工具只返回供模型作为知识背景的 XML 字符串，每个 `<file>` 仅包含 `file_id`、`file_name` 两个属性，不单独返回引用 JSON。
+
 ## 目录结构
 
 ```text
@@ -155,6 +164,6 @@ run.py        主服务入口
 - `run.py` 是主服务入口，使用 `--config` 明确指定配置文件。
 - MCP 和主服务应使用同一份配置，且应先启动 MCP。
 - 向量参数直接使用 Milvus collection 名称，不进行别名映射。
-- `kb` collection 默认检索文本和图片知识片段。
+- 知识库检索类型通过 `types` 指定；留空时不添加类型过滤。
 - 任务接口依赖 Redis；任务执行状态和日志可通过 `/task`、`/task/log` 查询。
 - 不要将真实配置、模型密钥和生产数据库凭据复制到公开环境。

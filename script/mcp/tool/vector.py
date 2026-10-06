@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from xml.etree.ElementTree import Element, tostring
+from xml.etree.ElementTree import Element, fromstring, tostring
 
 import sqlalchemy as sa
 
@@ -206,20 +206,13 @@ class SearchVectorTool(Tool):
             group = groups.setdefault(
                 (file_id, chunk_type),
                 {
-                    "type": chunk_type,
                     "file_id": file_id,
-                    "name": str(reference.get("file_name") or ""),
+                    "file_name": str(reference.get("file_name") or ""),
                     "chunks": [],
-                    "scores": [],
-                    "rerank_scores": [],
                 },
             )
             chunk_id = str(result.get("id") or "")
             group["chunks"].append((chunk_id, str(result.get("text") or "")))
-            if result.get("distance") is not None:
-                group["scores"].append(float(result["distance"]))
-            if result.get("rerank_score") is not None:
-                group["rerank_scores"].append(float(result["rerank_score"]))
 
         chunks = []
         for group in groups.values():
@@ -230,21 +223,50 @@ class SearchVectorTool(Tool):
                 ),
             )
             attributes = {
-                "type": group["type"],
                 "file_id": group["file_id"],
-                "chunk_ids": ",".join(item[0] for item in group["chunks"]),
-                "name": group["name"],
+                "file_name": group["file_name"],
             }
-            for attribute, key in (
-                    ("score", "scores"),
-                    ("rerank_score", "rerank_scores"),
-            ):
-                if group[key]:
-                    attributes[attribute] = str(max(group[key]))
             element = Element("file", attributes)
             element.text = "\n\n".join(item[1] for item in group["chunks"])
             chunks.append(tostring(element, encoding="unicode"))
         return "".join(chunks)
+
+    def rank_context(
+            self,
+            context: str,
+            query: str,
+            limit: int,
+    ) -> str:
+        root = fromstring(f"<root>{context}</root>")
+        elements = root.findall("file")
+        if self.state.reranker is not None and elements:
+            ranked = self.state.reranker(
+                query=query,
+                text=["".join(element.itertext()) for element in elements],
+                top_n=len(elements),
+            )
+            scored_elements = []
+            for item in ranked:
+                index = int(item.get("index", -1))
+                if not 0 <= index < len(elements):
+                    continue
+                score = float(item.get("score") or 0)
+                element = elements[index]
+                scored_elements.append((score, element))
+            elements = [
+                element
+                for _, element in sorted(
+                    scored_elements,
+                    key=lambda item: item[0],
+                    reverse=True,
+                )
+            ]
+        if limit:
+            elements = elements[:limit]
+        return "".join(
+            tostring(element, encoding="unicode")
+            for element in elements
+        )
 
     def query_image_metadata(self, chunk_ids: list[int]) -> dict[int, dict]:
         """从 file_chunk 补充模型提取的结构化图片信息。"""
@@ -420,22 +442,6 @@ class SearchVectorTool(Tool):
         if not results:
             return ""
         results = self.resolve_parent_chunks(results)
-        if self.state.reranker is not None:
-            reranked = self.state.reranker(
-                query=text,
-                text=[str(item.get("text") or "") for item in results],
-                top_n=len(results),
-            )
-            results = [
-                {
-                    **results[index],
-                    "rerank_score": item["score"],
-                }
-                for item in reranked
-                if 0 <= (index := int(item.get("index", -1))) < len(results)
-            ]
-        if limit:
-            results = results[:limit]
         references = self.build_references(
             results=results,
             collection=collection,
@@ -444,4 +450,8 @@ class SearchVectorTool(Tool):
             results=results,
             references=references
         )
-        return context
+        return self.rank_context(
+            context=context,
+            query=text,
+            limit=limit,
+        )
