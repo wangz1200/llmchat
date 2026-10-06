@@ -1,0 +1,122 @@
+root:
+  path:
+
+
+server:
+  host: 0.0.0.0
+  port: 20000
+  secret_key: 0123456789_0123456789_0123456789
+  token_key: 0123456789_0123456789_0123456789
+  
+
+database:
+  type: postgresql
+  driver: postgresql+psycopg2
+  host: 192.168.255.14
+  port: 5432
+  user: root
+  password: root
+  name: audit
+
+
+vector:
+    name: audit
+    local: True
+    type: milvus
+    use_gpu: True
+    device: 0
+    host: 192.168.255.14
+    port: 19530
+    user:
+    password:
+    collection: 
+      - name: kb
+        type: kb
+        dim: 2560
+      # - name: db
+      #   type: db
+      #   dim: 2560
+
+
+graph:
+  enabled: false
+  type: neo4j
+  host: 192.168.255.14
+  port: 7687
+  user: neo4j
+  password: neo4j@123
+  name: audit
+
+
+redis:
+  host: 192.168.255.14
+  port: 6379
+  password: gxAI!@3456
+  name: audit
+
+mcp:
+  transport: http
+  host: 127.0.0.1
+  port: 21001
+  user:
+  password:
+  workers: 2
+
+
+embedder:
+  type: remote
+  url: http://10.133.95.149:21000/v1/embeddings
+  key: EMPTY
+  model: qwen3-embed
+  use_gpu: True
+  device: cuda:0
+  normalized: True
+
+
+reranker:
+  type: remote
+  url: http://10.133.95.149:22000/v1/rerank
+  key: EMPTY
+  model: qwen3-reranker
+  use_gpu: True
+  device: cuda:0
+  normalized: True
+
+
+lm:
+  - type: llm
+    name: llm
+    model: gxllm
+    url: http://10.133.95.100:9102/v1
+    key: gxllm-5e6do9i4x04nsd
+    max_tokens: 32768
+    temperature: 0
+
+  - type: llm
+    name: qwen3_5-122b-a10b-ali
+    model: qwen3.5-122b-a10b
+    url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    key: sk-989b8440569d4085872b19e42ca4757b
+    max_tokens: 32768
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+
+  - type: vlm
+    name: vlm
+    model: gxllm
+    url: http://10.133.95.100:9102/v1
+    key: gxllm-5e6do9i4x04nsd
+    max_tokens: 32768
+    temperature: 0
+
+  - type: vlm
+    name: qwen3_5-122b-a10b-ali-vlm
+    model: qwen3.5-122b-a10b
+    url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    key: sk-989b8440569d4085872b19e42ca4757b
+    max_tokens: 32768
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+

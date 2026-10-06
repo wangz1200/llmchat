@@ -121,6 +121,7 @@ class Milvus(Vector):
             limit: int = 5,
             metric_type: str = "COSINE",
             score: float = 0.5,
+            offset: int = 0,
             **kwargs,
     ):
         if not isinstance(emb[0], list):
@@ -136,6 +137,7 @@ class Milvus(Vector):
             data=emb,
             filter=filter_ or "",
             limit=limit,
+            offset=max(int(offset or 0), 0),
             anns_field="embedding",
             output_fields=fields,
             search_params={

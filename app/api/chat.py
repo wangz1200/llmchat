@@ -28,6 +28,8 @@ class ChatReq(BaseModel):
     max_tokens: int = Field(default=0, ge=0)
     recursion_limit: int = Field(default=32, ge=1)
     thinking: bool = False
+    kb: str | int | bool | None = True
+    score: float = Field(default=0.7, ge=0, le=1)
 
 
 def _user_id(
@@ -181,7 +183,8 @@ async def chat_req(
             user_id=_user_id(r),
             extra=shared.util.dict_(req.extra),
             llm=req.model,
-            kb=True,
+            kb=req.kb,
+            score=req.score,
         ),
         headers=STREAM_HEADERS,
     )

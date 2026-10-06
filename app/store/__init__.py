@@ -12,6 +12,7 @@ from .dao import (
     TaskTable,
     UserTable,
 )
+from .vector import KbVectorStore, VectorStore, init
 
 __all__ = (
     "ChatLogTable",
@@ -22,4 +23,7 @@ __all__ = (
     "TaskLogTable",
     "TaskTable",
     "UserTable",
+    "VectorStore",
+    "KbVectorStore",
+    "init",
 )

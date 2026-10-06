@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from contextlib import aclosing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -92,7 +93,7 @@ class ChatService:
             ensure_ascii=False,
         )
 
-    def prepare(
+    def prepare_messages(
             self,
             content: str,
             session_id: str | int = 0,
@@ -119,29 +120,45 @@ class ChatService:
         })
         return messages
 
-    def select_skill(
+    def prepare_skill(
             self,
             kb: str | int | bool | None = None,
             db: str | int | bool | None = None,
-    ) -> str:
+            score: float = 0.7,
+    ) -> shared.skill.Skill | None:
         if kb and db:
             raise ValueError("kb 和 db 不能同时启用")
         if kb:
-            return "kb-qa"
+            if self.skill is None:
+                raise RuntimeError("ChatService 尚未初始化 SkillManager")
+            skill = self.skill.get(name="kb-qa")
+            collections = [
+                item.name
+                for item in self.state.config.vector.collection
+                if str(item.type or "").strip().lower() == "kb"
+            ]
+            if len(collections) != 1:
+                raise ValueError(
+                    "知识库问答需要且只能配置一个 type 为 kb 的 vector collection"
+                )
+            return replace(
+                skill,
+                prompt=skill.render_prompt(
+                    score=f"{float(score):.6f}",
+                    vector_collection=collections[0],
+                ),
+            )
         if db:
             raise NotImplementedError("db 问答尚未实现")
-        return ""
+        return None
 
     async def create_agent(
             self,
             llm: str = "llm",
-            skill: str = "",
+            skill: shared.skill.Skill | None = None,
     ):
         if self.state is None or self.skill is None:
             raise RuntimeError("ChatService 尚未初始化")
-        skill = self.skill.get(
-            name=skill
-        ) if skill else None
         model = self.state.lm.get(llm)
         if model is None:
             raise KeyError(f"模型不存在: {llm}")
@@ -184,16 +201,18 @@ class ChatService:
             llm: str = "llm",
             kb: str | int | list[str | int] | bool | None = None,
             db: str | int | list[str | int] | bool | None = None,
+            score: float = 0.7,
     ):
-        messages = self.prepare(
+        order = int(time.time() * 1000)
+        messages = self.prepare_messages(
             content=content,
             session_id=session_id,
         )
-        skill = self.select_skill(
+        skill = self.prepare_skill(
             kb=kb,
             db=db,
+            score=score,
         )
-        order = int(time.time() * 1000)
         self.add_chat_log_to_dao(
             data={
                 "session_id": session_id,
@@ -339,7 +358,6 @@ class ChatService:
             thinking=False,
             status="finished",
         )
-
 
 __all__ = (
     "ChatService",

@@ -133,4 +133,25 @@ class KbVectorStore(VectorStore):
         return schema, cls.index(client)
 
 
-__all__ = ["VectorStore", "KbVectorStore"]
+def init(
+        state: State,
+    ) -> dict[str, bool]:
+    stores = {
+        KbVectorStore.type: KbVectorStore,
+    }
+    initialized = {}
+    for collection in state.config.vector.collection:
+        store = stores.get(collection.type)
+        if store is None:
+            raise ValueError(
+                f"不支持的 vector collection 类型: {collection.type!r}"
+            )
+        initialized[collection.name] = store.init_collection(
+            state=state,
+            name=collection.name,
+            dim=collection.dim,
+        )
+    return initialized
+
+
+__all__ = ["VectorStore", "KbVectorStore", "init"]

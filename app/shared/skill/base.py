@@ -240,6 +240,18 @@ class Skill:
     def default_prompt(self) -> str:
         return str(self.interface.get("default_prompt") or "").strip()
 
+    def render_prompt(
+            self,
+            **values: Any,
+    ) -> str:
+        prompt = self.prompt
+        for name, value in values.items():
+            prompt = prompt.replace(
+                "{{" + str(name) + "}}",
+                str(value),
+            )
+        return prompt
+
     @property
     def allow_implicit_invocation(self) -> bool:
         value = self.policy.get("allow_implicit_invocation", True)

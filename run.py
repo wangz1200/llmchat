@@ -26,6 +26,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app import service, shared
 from app.state import Config, state
+from app.store import init as init_vector
 
 from app.api import auth as auth_api
 from app.api import chat as chat_api
@@ -98,6 +99,11 @@ async def lifespan(app: FastAPI):
     """
     print("[startup] init state from config ...", flush=True)
     state.init_from_config(config=CONFIG)
+    print("[startup] init vector collections ...", flush=True)
+    collections = init_vector(state=state)
+    for name, created in collections.items():
+        action = "created" if created else "loaded"
+        print(f"[startup] vector collection {name}: {action}", flush=True)
     print("[startup] init store tables ...", flush=True)
     service.init(
         state=state,

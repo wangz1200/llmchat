@@ -135,7 +135,8 @@ class EmbedderRemote(Embedder):
                 "input": text,
                 "model": model or self.model,
                 "normalized": self.normalized,
-            }
+            },
+            proxies={"http": "", "https": ""},
         )
         return self._parse_response(res.json())
 
@@ -150,7 +151,8 @@ class EmbedderRemote(Embedder):
             json={
                 "word": field,
                 "text": list_,
-            }
+            },
+            proxies={"http": "", "https": ""},
         )
         j = res.json()
         code = j["code"]
@@ -178,7 +180,8 @@ class EmbedderRemote(Embedder):
                 "input": text,
                 "normalized": normalized,
                 "model": kwargs.get("model", self.model),
-            }
+            },
+            proxies={"http": "", "https": ""},
         )
         return self._parse_response(res.json())
 
@@ -231,7 +234,8 @@ class Reranker(Model):
                 "query": query,
                 "documents": documents,
                 "top_n": min(top_n, len(documents)),
-            }
+            },
+            proxies={"http": "", "https": ""},
         )
         j = res.json()
         if "results" not in j:

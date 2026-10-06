@@ -162,7 +162,7 @@ async def add_file_req(
         type: str = fa.Form(default=""),
         url: str = fa.Form(default=""),
         remark: str = fa.Form(default=""),
-        vector: str = fa.Form(default="default"),
+        vector: str = fa.Form(default=""),
 ) -> Result:
     res = Result()
     file_path = None

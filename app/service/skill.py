@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import replace
 from pathlib import Path
 import time
 
@@ -31,6 +32,23 @@ class GetSkillAgent:
             model: str = "llm",
     ) -> SkillAgent:
         skill_ = self.manager.get(skill)
+        if skill_.name == "kb-qa":
+            collections = [
+                item.name
+                for item in self.state.config.vector.collection
+                if str(item.type or "").strip().lower() == "kb"
+            ]
+            if len(collections) != 1:
+                raise ValueError(
+                    "知识库问答需要且只能配置一个 type 为 kb 的 vector collection"
+                )
+            skill_ = replace(
+                skill_,
+                prompt=skill_.render_prompt(
+                    score="0.7",
+                    vector_collection=collections[0],
+                ),
+            )
         llm: shared.model.LLM | None = self.state.lm.get(model)
         if llm is None:
             raise KeyError(f"模型不存在: {model}")

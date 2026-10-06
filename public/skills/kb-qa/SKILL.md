@@ -23,10 +23,18 @@ metadata:
 
 ## 工具使用
 
+- 本次知识库检索必须使用配置的 Milvus collection：`{{vector_collection}}`，并将该名称原样传给工具的 `vector` 参数；不得猜测、替换或省略。
+- 本轮向量相似度分数为 `{{score}}`。调用 `vector.search_vector` 时，必须将 `score` 参数设置为该值。
+- 向量工具直接返回 XML `<file>` 片段字符串，将其作为本轮知识背景使用。
+- XML `<file>` 的 `score` 是向量检索分数，`rerank_score` 是重排分数；回答时优先使用同时包含问题对象、关系和数值的直接证据。
+- 后续检索只能补充或验证本轮已有证据，不得覆盖已经找到的直接证据；不同片段结论不一致时，必须分别列出来源并说明差异。
+- 用户询问比例、日期、数量或金额时，只能引用文档明确写出的对应值，不得用金额、进度或其他字段推导出比例。
+
 - 先判断问题类型：询问数量、总数、列表、分布、状态等数据库事实时，使用 DAO 工具查询；询问文档内容时，使用向量检索；混合问题分别查询并综合回答。纯数据库统计不需要先做向量检索。
-- 需要正文内容时，使用 `vector.search_text` 获取 `file.text` 命中分块及完整父级上下文。
-- 用户要求展示、查看或返回图片、附图时，使用 `vector.search_image` 获取 `file.image` 图片名称、地址和所属文档信息。
-- 需要表格内容或图表数据时，使用 `vector.search_table` 获取 `file.table` 表格名称、地址和上下文。
+- 需要正文内容时，使用 `vector.search_vector` 并设置 `types='file.text'`。
+- 正文检索返回父级 chunk 的完整文本；多个子 chunk 命中同一父级时，工具会按父级去重。
+- 用户要求展示、查看或返回图片、附图时，使用 `vector.search_vector` 并设置 `types='file.image'`。
+- 需要表格内容或图表数据时，使用 `vector.search_vector` 并设置 `types='file.table'`。
 - 需要结构化数据时，先用 `dao.list_tables` 和 `dao.show_table_definition` 确认真实表和字段，再使用 `dao.execute_sql` 执行只读查询。
 - 需要关系信息时，仅在 MCP 工具列表包含 `graph.execute_cypher` 且图数据库已启用时调用；否则明确说明关系数据不可用。
 - 工具报错时，根据返回的错误修正参数后重试；不要猜测不存在的表、字段或数据。
@@ -41,7 +49,7 @@ metadata:
 
 ### 向量定位与数据库回查
 
-- `vector.search_text`、`vector.search_image`、`vector.search_table` 用于按内容类型检索并定位候选记录。向量结果中的名称、短片段、ID 和相似度是关键信息，不代表数据库中的完整记录。
+- `vector.search_vector` 通过 `types` 按内容类型检索并定位候选记录。返回 XML 中的文件名、片段、ID 和分数是关键信息，不代表数据库中的完整记录。
 - 从向量结果读取 `chunk_id`、`parent_chunk_id`、`chunk_type` 和 `file_id`，然后使用 `dao.execute_sql` 按这些数字 ID 回查 `file_chunk`；需要文档元数据时同时查询或关联 `file`。
 - 严格区分向量返回字段与数据库列：`chunk_id → file_chunk.id`、`parent_chunk_id → file_chunk.id`（父记录）、`chunk_type → file_chunk.type`、`file_id → file_chunk.file_id`。`file_chunk` 表不存在名为 `chunk_id` 或 `parent_chunk_id` 的列，SQL 中不得直接引用这两个名称；需要同名输出时使用 `id AS chunk_id`、`pid AS parent_chunk_id`。
 - `file.text` 命中有非零 `parent_chunk_id` 时，优先查询该父分块的 `text` 作为完整上下文；没有父 ID 时查询命中的 `chunk_id`。必要时可同时查询父子分块，但不得仅凭向量短片段补写完整结论。
@@ -50,13 +58,13 @@ metadata:
 
 ### `file.table` 表格检索
 
-- 表格检索必须显式使用 `filter_='type == "file.table"'`。
+- 表格检索必须显式使用 `types='file.table'`。
 - 表格名称来自 `file_chunk.keyword`，表格地址来自 `file_chunk.text`。
 - 需要表格完整内容时，使用返回的数字 `chunk_id` 回查 `file_chunk`，不得把向量结果中的短文本当作完整表格。
 
 ### `file.image` 图片检索
 
-1. 调用 `vector.search_image`，检索词包含用户给出的图名、附图编号、区域、层系或指标名称。结果不准确时，改用同义词或更完整的图名重新检索。
+1. 调用 `vector.search_vector` 并设置 `types='file.image'`，检索词包含用户给出的图名、附图编号、区域、层系或指标名称。结果不准确时，改用同义词或更完整的图名重新检索。
 2. `file.image` 的向量 `text` 是图片名称及其 embedding 输入，只用于匹配图片；不要把向量 `text` 当作图片 URL 或完整图片记录。
 3. 收集命中的数字 `chunk_id`，通过 `dao.execute_sql` 查询 `file_chunk` 中 `type='file.image'` 的对应行。字段含义固定为：`keyword` 是图片名称，`text` 是 HTTP(S) 完整图片 URL，`file_id` 是所属文档 ID。
 4. 需要来源文档时，根据 `file_id` 查询 `file` 表，获取文档名称、扩展名和下载信息。最终回答使用数据库返回的图片名称和 URL。
@@ -98,7 +106,7 @@ WHERE id IN (...)
 - 历史对话只用于理解当前问题的上下文、指代和省略信息，不得把历史回答、历史图片地址或模型记忆直接作为本轮事实依据。
 - 每一轮新的事实性问题，只要涉及文档内容、数值、时间、图片、图表或关系，回答前都必须重新调用与问题匹配的工具。即使用户重复相同问题、要求再次展示，或历史对话中已经有答案，也不能跳过本轮工具调用。
 - 当前问题包含“这个图”“上述方案”“再展示一次”等指代表达时，先结合历史内容还原完整检索主题，再使用还原后的主题重新检索。
-- 文档内容问题每轮至少调用一次 `vector.search_text`；图片问题调用 `vector.search_image`；表格问题调用 `vector.search_table`；纯数据统计问题查询 DAO；混合问题分别调用对应工具。关系问题仅在工具可用时重新查询 Graph。
+- 文档内容问题每轮至少调用一次 `vector.search_vector` 并设置 `types='file.text'`；图片问题设置 `types='file.image'`；表格问题设置 `types='file.table'`；纯数据统计问题查询 DAO；混合问题分别调用对应工具。关系问题仅在工具可用时重新查询 Graph。
 - 本轮最终回答只能采用本轮工具返回的结果。若本轮检索无结果，应明确说明未检索到，不得复用历史答案补齐。
 - 问候、致谢、能力说明以及不涉及事实检索的普通交流可以不调用工具。
 
@@ -109,7 +117,7 @@ WHERE id IN (...)
 ### 图片展示
 
 - 用户明确要求展示、查看或返回图片时，最终回答只能输出标准 Markdown 图片语法：`![图片说明](图片URL)`；除图片 Markdown 行之外，不得输出来源说明、解释文字、图片描述正文或其他内容。
-- 图片问题每轮都必须重新调用 `vector.search_image`，并按命中的 `chunk_id` 回查数据库。只有图片地址出现在本轮数据库返回中时才能展示，不能直接复用向量结果或历史回答中的地址。
+- 图片问题每轮都必须重新调用 `vector.search_vector` 并设置 `types='file.image'`，再按命中的 `chunk_id` 回查数据库。只有图片地址出现在本轮数据库返回中时才能展示，不能直接复用向量结果或历史回答中的地址。
 - 每张图片单独占一行，不要把 Markdown 图片语法放入代码块，不要改写为 HTML `<img>`，不要输出裸 URL。
 - 图片说明优先使用数据库 `file_chunk.keyword`，其次使用文档中的图名、附图编号或附近标题；没有明确名称时使用简短、可理解的说明。
 - 只展示检索结果中真实存在且与问题相关的图片，不得编造图片地址。没有检索到图片链接时，明确回复“未检索到可展示的相关图片”。

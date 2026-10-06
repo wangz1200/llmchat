@@ -58,7 +58,7 @@ class SkillAgent:
             datetime=datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             title=self.skill.title,
             description=self.skill.description,
-            skill=self.skill.prompt,
+            skill=self.skill.render_prompt(score="0.7"),
         )
 
     async def get_tools(self) -> list:

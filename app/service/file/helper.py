@@ -92,7 +92,9 @@ class ParseFile:
         markdown_list = shared.file.parser.convert_html_to_markdown_list(
             html=html,
         )
-        content = "".join(markdown_list).strip()
+        content = "\n\n".join(
+            item for item in markdown_list if item
+        ).strip()
         markdown_path = file_path.with_suffix(".md")
         markdown_path.write_text(
             content,
