@@ -4,11 +4,13 @@ import argparse
 from contextlib import AsyncExitStack, asynccontextmanager
 import os
 from pathlib import Path
-
 import uvicorn
 
 from app.state import Config, State
 from script.mcp.tool import Tool
+
+
+TIMEOUT_WORKER_HEALTHCHECK = 30
 
 
 def run_uvicorn_workers(
@@ -25,19 +27,17 @@ def run_uvicorn_workers(
             host=host,
             port=port,
             workers=workers,
-            timeout_worker_healthcheck=30,
+            timeout_worker_healthcheck=TIMEOUT_WORKER_HEALTHCHECK,
         )
         return
-
     from uvicorn.supervisors import Multiprocess
-
     config = uvicorn.Config(
         app,
         factory=True,
         host=host,
         port=port,
         workers=workers,
-        timeout_worker_healthcheck=30,
+        timeout_worker_healthcheck=TIMEOUT_WORKER_HEALTHCHECK,
     )
     server = uvicorn.Server(config=config)
     socket = config.bind_socket()
@@ -62,7 +62,6 @@ def create_fastmcp(
     """创建 FastMCP 实例。"""
     from fastmcp import FastMCP
     from fastmcp.tools import Tool as T  # noqa: N817
-
     mcp = FastMCP(name=name)
     for cls_ in Tool.get_tools().values():
         t = cls_(state=state)
@@ -94,13 +93,10 @@ class MCPServer:
     ):
         if transport not in ("http", "streamable-http"):
             raise ValueError("MCPServer 仅支持 http/streamable-http transport")
-
         from starlette.applications import Starlette
-
         stateless_http = kwargs.get("stateless_http")
         if stateless_http is None:
             stateless_http = kwargs.get("stateless")
-
         mcp_app = self.server.http_app(
             path=self.path,
             transport=transport,
@@ -115,7 +111,6 @@ class MCPServer:
                     mcp_app.router.lifespan_context(mcp_app)
                 )
                 yield
-
         app = Starlette(
             routes=mcp_app.routes,
             lifespan=lifespan,
@@ -131,7 +126,6 @@ class MCPServer:
         **kwargs,
     ) -> None:
         import uvicorn
-
         app = self.asgi_app(
             transport=transport,
             **kwargs,
@@ -181,10 +175,8 @@ def create_mcp_server_from_state(
         ),
         path="/mcp",
     )
-
     host = config.mcp.host if config.mcp else "127.0.0.1"
-    port = config.mcp.port if config.mcp else 15101
-    
+    port = config.mcp.port if config.mcp else 21001
     return mcp, host, port
 
 
@@ -234,9 +226,7 @@ def main():
     config_path = Path(args.config)
     if not config_path.exists():
         raise FileNotFoundError(f"配置文件不存在: {config_path}")
-
     os.environ["MCP_CONFIG_PATH"] = str(config_path)
-
     config = Config.load_from_yaml(
         file_path=config_path,
     )
@@ -247,7 +237,6 @@ def main():
         workers = config.mcp.workers if config.mcp else 1
     workers = max(int(workers or 1), 1)
     print(f"MCP 服务启动: {host}:{port} workers={workers}")
-
     if workers > 1:
         os.environ["MCP_STATELESS_HTTP"] = "true"
         run_uvicorn_workers(

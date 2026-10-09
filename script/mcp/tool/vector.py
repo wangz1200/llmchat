@@ -9,7 +9,7 @@ from .base import *
 
 class SearchVectorTool(Tool):
 
-    name = "vector.search_vector"
+    name = "vector.search"
     description = "在向量数据库中检索信息。"
     registered = True
     window_size = 100

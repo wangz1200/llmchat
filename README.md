@@ -123,18 +123,18 @@ public/skills/{skill_name}/
 
 MCP 提供可组合的基础工具：
 
-- `dao.list_tables`
-- `dao.show_table_definition`
-- `dao.execute_sql`
-- `io.read_file`
-- `io.write_file`
-- `vector.search_vector`
+- `dao.table.list`
+- `dao.table.definition.show`
+- `dao.sql.execute`
+- `io.read`
+- `io.write`
+- `vector.search`
 
 具体业务流程由 Chat、Skill 或 Task 编排，不在 MCP 中实现完整业务模型。
 
 ### 知识库检索流程
 
-启用 `kb` 后，`kb-qa` Skill 让模型通过 `vector.search_vector` 检索知识库。工具参数包括：
+启用 `kb` 后，`kb-qa` Skill 让模型通过 `vector.search` 检索知识库。工具参数包括：
 
 - `vector`：配置中已存在的 Milvus collection 名称。
 - `score`：Milvus 相似度检索阈值。

@@ -113,7 +113,7 @@ async def lifespan(app: FastAPI):
         secret_key=state.config.server.token_key,
     )
     print("[startup] init services ...", flush=True)
-    for service_ in (
+    for s in (
         auth_service,
         user_service,
         chat_service,
@@ -121,7 +121,7 @@ async def lifespan(app: FastAPI):
         task_service,
         skill_service,
     ):
-        service_.init(state)
+        s.init(state)
     print("[startup] init routes ...", flush=True)
     auth_api.init(app)
     user_api.init(app)

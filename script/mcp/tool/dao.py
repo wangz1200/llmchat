@@ -4,7 +4,7 @@ from .base import *
 
 class ListTablesTool(Tool):
 
-    name = "dao.list_tables"
+    name = "dao.table.list"
     description = "列出数据库数据表及数据表说明备注。"
     registered = True
 
@@ -55,7 +55,7 @@ class ListTablesTool(Tool):
 
 class ShowTableDefinition(Tool):
 
-    name = "dao.show_table_definition"
+    name = "dao.table.definition.show"
     description = "展示数据表定义，包含数据表各类数据字段定义。"
     registered = True
 
@@ -139,7 +139,7 @@ class ShowTableDefinition(Tool):
 
 class ExecuteSqlTool(Tool):
 
-    name: str = "dao.execute_sql"
+    name: str = "dao.sql.execute"
     description = "执行只读 SQL 查询语句"
 
     def run(

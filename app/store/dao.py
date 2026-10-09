@@ -44,6 +44,25 @@ class TableSchema:
         )
 
 
+class ConfigTable(TableSchema):
+
+    TABLE_NAME = "sys_config"
+    TABLE_COMMENT = "系统配置"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, comment="配置ID"),
+            sa.Column("name", sa.VARCHAR(128), nullable=False, default="", comment="配置名称"),
+            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="配置类型，包括server.port db.dao.postgres db.vector.milvus db.graph.neo4j db.cache.redis等等"),
+            sa.Column("data", sa.JSON, nullable=False, default={}, comment="配置信息"),
+            sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+
+
 class UserTable(TableSchema):
 
     TABLE_NAME = "user"
@@ -202,14 +221,3 @@ class TaskLogTable(TableSchema):
             sa.PrimaryKeyConstraint("id"),
         )
 
-
-__all__ = (
-    "UserTable",
-    "PasswordTable",
-    "ChatSessionTable",
-    "ChatLogTable",
-    "FileTable",
-    "FileChunkTable",
-    "TaskTable",
-    "TaskLogTable",
-)

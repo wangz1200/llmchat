@@ -9,6 +9,7 @@ from typing import Any
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessageChunk, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 from app import shared
@@ -68,17 +69,6 @@ class ChatService:
                 root=self.resolve_root(),
             )
             self.skill.load_all()
-
-        self.query_chat_session_from_dao = self.store.query_chat_session_from_dao
-        self.query_chat_session_list_from_dao = self.store.query_chat_session_list_from_dao
-        self.add_chat_session_to_dao = self.store.add_chat_session_to_dao
-        self.update_chat_session_to_dao = self.store.update_chat_session_to_dao
-        self.delete_chat_session_from_dao = self.store.delete_chat_session_from_dao
-        self.query_chat_log_from_dao = self.store.query_chat_log_from_dao
-        self.query_chat_log_list_from_dao = self.store.query_chat_log_list_from_dao
-        self.add_chat_log_to_dao = self.store.add_chat_log_to_dao
-        self.update_chat_log_to_dao = self.store.update_chat_log_to_dao
-        self.delete_chat_log_from_dao = self.store.delete_chat_log_from_dao
 
     def build_message(
             self,
@@ -156,6 +146,8 @@ class ChatService:
             self,
             llm: str = "llm",
             skill: shared.skill.Skill | None = None,
+            max_tokens: int = 0,
+            thinking: bool = False,
     ):
         if self.state is None or self.skill is None:
             raise RuntimeError("ChatService 尚未初始化")
@@ -187,7 +179,10 @@ class ChatService:
         if skill:
             system_prompt += f"\n\n{skill.prompt}"
         return create_agent(
-            model=to_model(),
+            model=to_model(
+                max_tokens=max_tokens,
+                thinking=thinking,
+            ),
             tools=tools,
             system_prompt=system_prompt,
         )
@@ -197,11 +192,14 @@ class ChatService:
             content: str,
             session_id: str | int = 0,
             user_id: str | int = 0,
-            extra: dict | None = None,
             llm: str = "llm",
             kb: str | int | list[str | int] | bool | None = None,
             db: str | int | list[str | int] | bool | None = None,
             score: float = 0.7,
+            max_tokens: int = 0,
+            recursion_limit: int = 32,
+            thinking: bool = True,
+            extra: dict | None = None,
     ):
         order = int(time.time() * 1000)
         messages = self.prepare_messages(
@@ -226,10 +224,15 @@ class ChatService:
         agent = await self.create_agent(
             llm=llm,
             skill=skill,
+            max_tokens=max_tokens,
+            thinking=thinking,
         )
         stream = agent.astream(
             {"messages": messages},
             stream_mode=["messages"],
+            config=RunnableConfig(
+                recursion_limit=max(int(recursion_limit), 1),
+            ),
         )
         tool_calls = {}
         emitted_tool_calls = set()

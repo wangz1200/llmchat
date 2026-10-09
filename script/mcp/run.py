@@ -1,6 +1,6 @@
 """
 启动命令：
-python script/mcp/run.py --config ./config/config.oversea.yaml --workers 2
+python script/mcp/run.py --config ./config/config.yaml --workers 2
 """
 
 

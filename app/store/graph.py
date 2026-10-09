@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import neo4j
-
 from app import shared
 from app.state import State
 

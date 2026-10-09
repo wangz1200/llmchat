@@ -144,7 +144,6 @@ class TaskWorker:
         if os.name == "nt":
             import ctypes
             from ctypes import wintypes
-
             handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
             if not handle:
                 return False
@@ -208,7 +207,7 @@ class SyncFileTask:
             raise ValueError(f"任务不存在: {task_id}")
         task = tasks[0]
         task_type = str(task.get("task_type") or "").strip().lower()
-        if task_type not in {"file.sync", "sync_file"}:
+        if task_type != "file.sync":
             raise ValueError(f"不支持的任务类型: {task.get('task_type')}")
         task_id = int(task["task_id"])
         user_id = int(task.get("user_id") or 0)
@@ -236,3 +235,4 @@ class SyncFileTask:
             remark="文档解析、提取、数据库和向量库同步完成",
         )
         return result
+
