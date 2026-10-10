@@ -25,6 +25,16 @@ class SkillReq(BaseModel):
     thinking: bool = True
 
 
+def _request_authorization(
+        r: fa.Request,
+) -> str:
+    authorization = str(r.headers.get("authorization") or "").strip()
+    if authorization:
+        return authorization
+    token = str(r.query_params.get("token") or "").strip()
+    return f"Bearer {token}" if token else ""
+
+
 async def call_skill_req(
         r: fa.Request,
         req: SkillReq,
@@ -33,6 +43,7 @@ async def call_skill_req(
         skill_service.chat(
             skill=req.skill,
             content=req.content,
+            authorization=_request_authorization(r),
             model=req.model,
             max_tokens=req.max_tokens,
             recursion_limit=req.recursion_limit,

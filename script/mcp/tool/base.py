@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from typing import Annotated, ClassVar
+from typing import Annotated
 from pydantic import Field
-import httpx
-import sqlalchemy as sa
 
 from app import shared
 from app.state import State

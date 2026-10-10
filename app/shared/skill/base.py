@@ -134,6 +134,7 @@ class Skill:
                     "args",
                     "env",
                     "headers",
+                    "forward_auth",
                 )
                 if dependency.get(key) is not None
             }
@@ -299,6 +300,21 @@ class Skill:
         if not self.allowed_tools:
             return True
         return any(fnmatchcase(name, pattern) for pattern in self.allowed_tools)
+
+    def mcp_connections(
+            self,
+            authorization: str = "",
+    ) -> dict[str, dict[str, Any]]:
+        connections = {}
+        for name, source in self.mcp.items():
+            connection = dict(source)
+            forward_auth = connection.pop("forward_auth", False)
+            if forward_auth and authorization:
+                headers = dict(connection.get("headers") or {})
+                headers["Authorization"] = authorization
+                connection["headers"] = headers
+            connections[name] = connection
+        return connections
 
     def _resource_dir(self, kind: str) -> Path:
         if kind not in self.RESOURCE_DIRS:

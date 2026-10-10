@@ -44,6 +44,16 @@ def _user_id(
     return user_id
 
 
+def _request_authorization(
+        r: fa.Request,
+) -> str:
+    authorization = str(r.headers.get("authorization") or "").strip()
+    if authorization:
+        return authorization
+    token = str(r.query_params.get("token") or "").strip()
+    return f"Bearer {token}" if token else ""
+
+
 def _normalize_session_id(
         value: str | int | None,
 ) -> str | int | None:
@@ -181,6 +191,7 @@ async def chat_req(
             content=content,
             session_id=session_id,
             user_id=_user_id(r),
+            authorization=_request_authorization(r),
             extra=shared.util.dict_(req.extra),
             llm=req.model,
             max_tokens=req.max_tokens,

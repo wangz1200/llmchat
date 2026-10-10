@@ -61,15 +61,20 @@ class SkillAgent:
             skill=self.skill.render_prompt(score="0.7"),
         )
 
-    async def get_tools(self) -> list:
+    async def get_tools(
+            self,
+            authorization: str = "",
+    ) -> list:
         if not self.skill.mcp:
             return []
-        if self.tools is not None:
+        if self.tools is not None and not authorization:
             return self.tools
         async with self._tools_lock:
-            if self.tools is None:
+            if self.tools is None or authorization:
                 client = MultiServerMCPClient(
-                    connections=self.skill.mcp,
+                    connections=self.skill.mcp_connections(
+                        authorization=authorization,
+                    ),
                     tool_name_prefix=False,
                 )
                 tools = await client.get_tools()
@@ -80,11 +85,14 @@ class SkillAgent:
                 ]
                 for tool in tools:
                     tool.handle_tool_error = True
-                self.tools = tools
-        return self.tools
+                if not authorization:
+                    self.tools = tools
+                return tools
+        return self.tools or []
 
     async def create_agent(
             self,
+            authorization: str = "",
             max_tokens: int = 0,
             thinking: bool = True,
     ):
@@ -92,7 +100,7 @@ class SkillAgent:
             max_tokens=max_tokens,
             thinking=thinking,
         )
-        tools = await self.get_tools()
+        tools = await self.get_tools(authorization=authorization)
         return create_agent(
             model=model,
             tools=tools,
@@ -110,11 +118,13 @@ class SkillAgent:
     async def invoke(
             self,
             messages: dict | list[dict],
+            authorization: str = "",
             max_tokens: int = 0,
             recursion_limit: int = 25,
             thinking: bool = True,
     ):
         agent = await self.create_agent(
+            authorization=authorization,
             max_tokens=max_tokens,
             thinking=thinking,
         )
@@ -130,11 +140,13 @@ class SkillAgent:
     async def chat(
             self,
             messages: dict | list[dict],
+            authorization: str = "",
             max_tokens: int = 0,
             recursion_limit: int = 25,
             thinking: bool = True,
     ):
         agent = await self.create_agent(
+            authorization=authorization,
             max_tokens=max_tokens,
             thinking=thinking,
         )

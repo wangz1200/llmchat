@@ -7,6 +7,7 @@ from pathlib import Path
 import uvicorn
 
 from app.state import Config, State
+from script.mcp.auth import reset_authorization, set_authorization
 from script.mcp.tool import Tool
 
 
@@ -75,6 +76,21 @@ def create_fastmcp(
     return mcp
 
 
+class AuthorizationContextMiddleware:
+    
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        headers = dict(scope.get("headers") or [])
+        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        token = set_authorization(authorization)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_authorization(token)
+
+
 class MCPServer:
     """MCP HTTP 服务包装器。"""
 
@@ -115,7 +131,7 @@ class MCPServer:
             routes=mcp_app.routes,
             lifespan=lifespan,
         )
-        return app
+        return AuthorizationContextMiddleware(app)
 
     def run(
         self,

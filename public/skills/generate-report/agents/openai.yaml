@@ -1,0 +1,13 @@
+interface:
+  display_name: "开发分析报告编制"
+  short_description: "基于业务数据和知识库编制分析报告草稿"
+  default_prompt: "使用 $generate-report 编制单井、井组或区块开发分析报告草稿。"
+policy:
+  allow_implicit_invocation: true
+dependencies:
+  tools:
+    - type: mcp
+      value: project-mcp
+      transport: streamable_http
+      url: http://127.0.0.1:21001/mcp
+      forward_auth: true

@@ -10,3 +10,4 @@ dependencies:
       value: project-mcp
       transport: streamable_http
       url: http://127.0.0.1:21001/mcp
+      forward_auth: true

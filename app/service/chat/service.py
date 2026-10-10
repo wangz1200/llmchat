@@ -146,6 +146,7 @@ class ChatService:
             self,
             llm: str = "llm",
             skill: shared.skill.Skill | None = None,
+            authorization: str = "",
             max_tokens: int = 0,
             thinking: bool = False,
     ):
@@ -162,7 +163,9 @@ class ChatService:
         tools = []
         if skill and skill.mcp:
             client = MultiServerMCPClient(
-                connections=skill.mcp,
+                connections=skill.mcp_connections(
+                    authorization=authorization,
+                ),
                 tool_name_prefix=False,
             )
             tools = [
@@ -192,6 +195,7 @@ class ChatService:
             content: str,
             session_id: str | int = 0,
             user_id: str | int = 0,
+            authorization: str = "",
             llm: str = "llm",
             kb: str | int | list[str | int] | bool | None = None,
             db: str | int | list[str | int] | bool | None = None,
@@ -224,6 +228,7 @@ class ChatService:
         agent = await self.create_agent(
             llm=llm,
             skill=skill,
+            authorization=authorization,
             max_tokens=max_tokens,
             thinking=thinking,
         )
