@@ -538,3 +538,25 @@ class SyncFile:
             )
         return result
 
+
+class ExtractFileWiki:
+
+    EXTRACT_KEYWORD_PROMPT = """你是关键字提取专家。
+"""
+
+    def __init__(
+            self,
+            state: State,
+    ):
+        self.state = state
+        self.store = FileStore(
+            state=self.state
+        )
+
+    def __call__(
+            self,
+            file_id: str | int,
+            llm: str = "default",
+    ):
+        ...
+

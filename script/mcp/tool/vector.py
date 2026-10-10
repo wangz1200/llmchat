@@ -227,7 +227,15 @@ class SearchVectorTool(Tool):
                 "file_name": group["file_name"],
             }
             element = Element("file", attributes)
-            element.text = "\n\n".join(item[1] for item in group["chunks"])
+            for index, (chunk_id, text) in enumerate(group["chunks"]):
+                chunk = Element(
+                    "chunk",
+                    {"chunk_id": chunk_id},
+                )
+                chunk.text = text
+                if index < len(group["chunks"]) - 1:
+                    chunk.tail = "\n\n"
+                element.append(chunk)
             chunks.append(tostring(element, encoding="unicode"))
         return "".join(chunks)
 
