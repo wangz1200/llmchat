@@ -144,21 +144,22 @@ class ChatLogTable(TableSchema):
 class FileTable(TableSchema):
 
     TABLE_NAME = "file"
-    TABLE_COMMENT = "存放文件"
+    TABLE_COMMENT = "文件信息"
 
     @classmethod
     def columns(cls):
         return (
-            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="文件ID"),
-            sa.Column("name", sa.VARCHAR(512), nullable=False, default="", comment="文件名称"),
-            sa.Column("ext", sa.VARCHAR(16), nullable=False, default="", comment="文件扩展名"),
-            sa.Column("type", sa.VARCHAR(512), nullable=False, default="", comment="类别：知识库（kb）、对话（chat）"),
-            sa.Column("md5", sa.VARCHAR(512), nullable=False, default="", comment="文件md5"),
-            sa.Column("url", sa.TEXT, nullable=False, default="", comment="路径：本地、网络"),
-            sa.Column("extra", sa.JSON, nullable=False, default="", comment="文件信息，以json存储"),
-            sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注"),
-            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
-            sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳"),
+            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="文件ID", ),
+            sa.Column("name", sa.VARCHAR(512), nullable=False, default="", comment="文件名称", ),
+            sa.Column("ext", sa.VARCHAR(16), nullable=False, default="", comment="文件扩展名", ),
+            sa.Column("type", sa.VARCHAR(512), nullable=False, default="", comment="类别：知识库（kb）、对话（chat）", ),
+            sa.Column("md5", sa.VARCHAR(512), nullable=False, default="", comment="文件md5", ),
+            sa.Column("url", sa.TEXT, nullable=False, default="", comment="路径：本地、网络", ),
+            sa.Column("extra", sa.JSON, nullable=False, default="", comment="文件信息，以json存储", ),
+            sa.Column("topic", sa.TEXT, nullable=False, default="", comment="文件关键字，使用`|`分割。譬如：合同管理|项目工程，并与Milvus同步。", ),
+            sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注", ),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID", ),
+            sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳", ),
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("md5"),
         )

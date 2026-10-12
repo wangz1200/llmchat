@@ -1,5 +1,3 @@
-"""Milvus collection 定义和初始化。"""
-
 from __future__ import annotations
 
 import pymilvus as pm
