@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import re
 from pathlib import Path
 import bs4
 
@@ -129,7 +129,7 @@ class ExtractFileChunk:
 
 输出规则：
 - 只能输出一行纯文本，不要 JSON、编号、换行、解释、Markdown 或其他内容。
-- 按“时间、地点、实体、事项、动作、关键字”的顺序输出有内容的类别；每段使用“类别：内容”标明类别，类别之间使用英文竖线“|”分隔。不要求每类都出现，也不要求固定输出六段；没有内容的类别直接省略，不要填写“未提及”。
+- 按“时间、地点、实体、事项、动作、关键字”的顺序输出有内容的类别；每段使用“类别：内容”标明类别，任意两个类别之间必须使用英文竖线“|”分隔，不得使用换行或空格代替。不要求每类都出现，也不要求固定输出六段；没有内容的类别直接省略，不要填写“未提及”。
 - 地点、实体、事项、动作和关键字均可提取多个值，数量不设上限，以充分覆盖文档内容为准；同一类别内的多个值使用中文顿号“、”分隔，不得使用英文竖线。
 - 各字段内容必须来自文档，不得编造；优先保留正式名称及有检索价值的原文表达，合并重复项。
 - 时间、地点、实体、事项和动作应简洁准确；关键字字段要尽可能完整覆盖文档主旨，但不得加入文档未涉及的概念。
@@ -290,8 +290,15 @@ class ExtractFileChunk:
         content = str(response.choices[0].message.content or "").strip()
         if not content:
             raise ValueError("模型未返回有效的文档主题")
+        labels = "时间|地点|实体|事项|动作|关键字"
+        content = content.replace("```text", "").replace("```", "")
+        content = re.sub(
+            rf"\s*(?=(?:{labels})\s*[:：])",
+            "|",
+            content.replace("\r", "\n").replace("\n", "|"),
+        ).strip("| ")
         topics = []
-        for topic in content.replace("\r", "\n").replace("\n", "|").split("|"):
+        for topic in content.split("|"):
             topic = topic.strip().strip("-•* ")
             if topic and topic not in topics:
                 topics.append(topic)
@@ -549,27 +556,27 @@ class SyncFile:
             file_id: str | int | list[str | int],
             vector: str = "default",
     ) -> None:
-        file_id = shared.util.list_(file_id)
-        if not file_id:
+        file_ids = shared.util.list_(file_id)
+        if not file_ids:
             raise ValueError("文件ID不能为空")
         if not vector or self.state.vector is None:
             return
         chunks = self.store.query_file_chunk_from_dao(
-            file_id=file_id,
+            file_id=file_ids,
         )
         if chunks:
             self.store.delete_file_chunk_from_vector(
-                file_id=file_id,
+                file_id=file_ids,
                 vector=vector,
             )
-            values = []
+            chunk_values = []
             for chunk in chunks:
                 match chunk["chunk_type"]:
                     case "file.image" | "file.table":
                         text = chunk["keyword"]
                     case _:
                         text = chunk["text"]
-                values.append({
+                chunk_values.append({
                     "id": chunk["chunk_id"],
                     "pid": chunk["chunk_pid"],
                     "type": chunk["chunk_type"],
@@ -577,38 +584,41 @@ class SyncFile:
                     "text": text,
                 })
             self.store.add_file_chunk_to_vector(
-                data=values,
+                data=chunk_values,
                 vector=vector,
             )
 
         files = self.store.query_file_from_dao(
-            file_id=file_id,
+            file_id=file_ids,
         )
-        topics = {
-            topic.strip()
+        synced_file_ids = {
+            int(file["file_id"])
             for file in files
-            for topic in str(file.get("file_topic") or "").split("|")
-            if topic.strip()
+            if int(file.get("file_id") or 0) > 0
         }
-        topic_values = []
-        for topic in topics:
-            exists = self.state.vector.query(
-                collection=vector,
+        if synced_file_ids:
+            self.state.vector.delete(
                 filter_=(
-                    "type == 'file.topic' AND text == "
-                    f"{json.dumps(topic, ensure_ascii=False)}"
+                    f"type == '{FILE_TOPIC_TYPE}' AND file_id in "
+                    f"[{','.join(map(str, sorted(synced_file_ids)))}]"
                 ),
-                fields=["id"],
-                limit=1,
+                collection=vector,
             )
-            if not exists:
-                topic_values.append({
-                    "id": shared.sid.new(),
-                    "pid": 0,
-                    "type": FILE_TOPIC_TYPE,
-                    "file_id": 0,
-                    "text": topic,
-                })
+        topic_values = []
+        for file in files:
+            current_file_id = int(file["file_id"])
+            topics = {
+                topic.strip()
+                for topic in str(file.get("file_topic") or "").split("|")
+                if topic.strip()
+            }
+            topic_values.extend({
+                "id": shared.sid.new(),
+                "pid": 0,
+                "type": FILE_TOPIC_TYPE,
+                "file_id": current_file_id,
+                "text": topic,
+            } for topic in topics)
         if topic_values:
             self.store.add_file_chunk_to_vector(
                 data=topic_values,

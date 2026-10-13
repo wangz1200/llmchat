@@ -110,7 +110,7 @@ public/files/{file_id}/
 
 `/file/parse` 将原始文件转换为 HTML 和 Markdown；`/file/sync` 使用 LLM 提取文档主题，并将主题写入 `file.topic` 字段，多个主题使用 `|` 分隔，例如 `合同管理|项目工程|审计监督`。同时，文本、图片和表格会生成不同类型的 `file_chunk`，写入关系库并同步到 Milvus。
 
-主题也会同步到 Milvus，记录类型为 `file.topic`，且统一使用 `file_id=0`，不绑定具体文件。同步前按主题文本和类型精确检查，已存在的主题不会重复写入。
+主题也会同步到 Milvus，记录类型为 `file.topic`，每个文件的主题记录绑定该文件的 `file_id`；同名主题在不同文件中分别保留。文件重新同步时，先清理该文件旧的主题向量，再写入最新主题。
 
 ## Skill 与 MCP
 
