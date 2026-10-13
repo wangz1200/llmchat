@@ -28,19 +28,6 @@ class ChatService:
         self.state: State | None = None
         self.skill: shared.skill.SkillManager | None = None
         self.store: ChatStore | None = None
-
-        self.query_chat_session_from_dao: QueryChatSessionFromDao | None = None
-        self.query_chat_session_list_from_dao: QueryChatSessionListFromDao | None = None
-        self.add_chat_session_to_dao: AddChatSessionToDao | None = None
-        self.update_chat_session_to_dao: UpdateChatSessionToDao | None = None
-        self.delete_chat_session_from_dao: DeleteChatSessionFromDao | None = None
-
-        self.query_chat_log_from_dao: QueryChatLogFromDao | None = None
-        self.query_chat_log_list_from_dao: QueryChatLogListFromDao | None = None
-        self.add_chat_log_to_dao: AddChatLogToDao | None = None
-        self.update_chat_log_to_dao: UpdateChatLogToDao | None = None
-        self.delete_chat_log_from_dao: DeleteChatLogFromDao | None = None
-
         if state is not None:
             self.init(
                 state=state,
@@ -93,7 +80,7 @@ class ChatService:
             raise ValueError("内容不能为空")
         messages = []
         if session_id:
-            rows = self.query_chat_log_from_dao(
+            rows = self.store.query_chat_log_from_dao(
                 session_id=session_id,
             )
             for row in rows:
@@ -215,7 +202,7 @@ class ChatService:
             db=db,
             score=score,
         )
-        self.add_chat_log_to_dao(
+        self.store.add_chat_log_to_dao(
             data={
                 "session_id": session_id,
                 "role": "user",
@@ -255,7 +242,7 @@ class ChatService:
                         tool_name = str(getattr(message, "name", None) or "")
                         tool_call_id = str(message.tool_call_id or "")
                         tool_content = str(message.content or "")
-                        self.add_chat_log_to_dao(
+                        self.store.add_chat_log_to_dao(
                             data={
                                 "session_id": session_id,
                                 "role": "tool",
@@ -343,7 +330,7 @@ class ChatService:
             finished = True
         finally:
             if assistant_content or reasoning_content:
-                self.add_chat_log_to_dao(
+                self.store.add_chat_log_to_dao(
                     data={
                         "session_id": session_id,
                         "role": "assistant",

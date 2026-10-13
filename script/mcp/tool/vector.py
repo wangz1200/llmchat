@@ -377,11 +377,15 @@ class SearchVectorTool(Tool):
             self,
             text: Annotated[str, Field(description="关键字")],
             vector: Annotated[str, Field(description="已配置的 Milvus collection 名称")],
-            limit: Annotated[int, Field(description="最大返回数量；0 表示返回全部")] = 5,
+            limit: Annotated[int, Field(description="重排后最大返回数量；0 表示返回全部")] = 10,
             score: Annotated[float, Field(description="相似度分数")] = 0.5,
             types: Annotated[
                 str | list[str] | None,
-                Field(description="要检索的文档类型，如 file.text、file.image、file.table；留空时不添加类型过滤"),
+                Field(description="要检索的文档类型，如 file.topic file.text file.image file.table；留空时不添加类型过滤"),
+            ] = None,
+            file_id: Annotated[
+                int | str | list[int | str] | None,
+                Field(description="限定检索的文件 ID，可传单个或多个；留空时不按文件过滤"),
             ] = None,
     ) -> str:
         text = str(text or "").strip()
@@ -394,7 +398,7 @@ class SearchVectorTool(Tool):
         if limit < 0:
             raise ValueError("limit 不能小于 0")
         window_limit = self.window_size
-        filter_ = None
+        filters = []
         if types:
             values = types if isinstance(types, list) else str(types).split(",")
             list_ = [
@@ -407,7 +411,23 @@ class SearchVectorTool(Tool):
                     json.dumps(v, ensure_ascii=False)
                     for v in list_
                 )
-                filter_ = f"type in [{type_values}]"
+                filters.append(f"type in [{type_values}]")
+        if file_id is not None:
+            raw_ids = file_id if isinstance(file_id, list) else [file_id]
+            file_ids = []
+            for value in raw_ids:
+                try:
+                    parsed_id = int(value)
+                except (TypeError, ValueError) as ex:
+                    raise ValueError(f"file_id 必须是整数: {value!r}") from ex
+                if parsed_id <= 0:
+                    raise ValueError("file_id 必须大于 0")
+                if parsed_id not in file_ids:
+                    file_ids.append(parsed_id)
+            if not file_ids:
+                raise ValueError("file_id 列表不能为空")
+            filters.append(f"file_id in [{','.join(map(str, file_ids))}]")
+        filter_ = " AND ".join(filters) or None
         res = self.state.embedder.embed(
             text=text,
         )
@@ -436,7 +456,7 @@ class SearchVectorTool(Tool):
                 emb=query_vector,
                 collection=collection,
                 fields=fields,
-                filter_=filter_ or None,
+                filter_=filter_,
                 limit=window_limit,
                 score=score,
                 offset=search_offset,
@@ -463,3 +483,63 @@ class SearchVectorTool(Tool):
             query=text,
             limit=limit,
         )
+
+
+class SearchFileTopic(Tool):
+
+    name = "vector.file.topic.search"
+    description = "在 file.topic 向量中检索相似主题，返回去重后的主题名称。"
+    registered = True
+    window_size = 100
+
+    def run(
+            self,
+            text: Annotated[str, Field(description="用户问题或主题描述")],
+            vector: Annotated[str, Field(description="已配置的 Milvus collection 名称")],
+            limit: Annotated[int, Field(description="最多返回的主题数；0 表示返回全部")] = 10,
+            score: Annotated[float, Field(description="向量相似度阈值")] = 0.7,
+    ) -> list[str]:
+        text = str(text or "").strip()
+        collection = str(vector or "").strip()
+        limit = int(limit)
+        if not text:
+            raise ValueError("检索内容不能为空")
+        if not collection:
+            raise ValueError("vector collection 名称不能为空")
+        if limit < 0:
+            raise ValueError("limit 不能小于 0")
+
+        result = self.state.embedder.embed(text=text)
+        data = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(data, list) or not data:
+            raise ValueError("Embedding 服务返回结果为空")
+        embedding = data[0]
+        query = embedding.get("embedding") if isinstance(embedding, dict) else embedding
+        if not isinstance(query, list) or not query:
+            raise ValueError("Embedding 服务返回向量格式错误")
+
+        rows = []
+        offset = 0
+        size = limit or self.window_size
+        while True:
+            batch = self.state.vector.search(
+                emb=query,
+                collection=collection,
+                fields=["id", "type", "file_id", "text"],
+                filter_='type == "file.topic"',
+                limit=size,
+                score=float(score),
+                offset=offset,
+            )
+            if not batch:
+                break
+            rows.extend(batch)
+            if limit or len(batch) < size:
+                break
+            offset += len(batch)
+        topics = []
+        for row in rows:
+            topic = str(row.get("text") or "").strip()
+            if topic and topic not in topics:
+                topics.append(topic)
+        return topics

@@ -8,6 +8,7 @@
 - 外部 Embedding、Reranker、LLM/VLM 服务接入
 - 文件上传、解析、切片、向量化和知识库问答
 - Skill 加载与 Agent 编排
+- 报告生成 Skill 和任务进度日志
 
 ## 快速启动
 
@@ -28,6 +29,7 @@
 
 - `config.oversea.yaml`：正式环境配置
 - `config.oversea.dev.yaml`：开发环境配置
+- `config.audit.dev.yaml`：审计局开发环境配置
 - `config.example.yaml`：脱敏配置模板
 
 配置文件包含数据库、Redis、Milvus 和模型服务凭据，请根据实际环境修改并妥善保管。
@@ -104,7 +106,11 @@ public/files/{file_id}/
 - `remark`：备注
 - `vector`：Milvus collection 名称，必须与所选配置中的名称完全一致
 
-上传只负责保存文件记录和文件级向量。要生成知识片段并完成知识库检索，还需要调用 `/file/parse` 和 `/file/sync`。同步流程会将文本、图片和表格生成不同类型的文件块，并写入关系库与 Milvus。
+上传负责保存文件记录和文件级信息。要生成知识片段并完成知识库检索，还需要调用 `/file/parse` 和 `/file/sync`。
+
+`/file/parse` 将原始文件转换为 HTML 和 Markdown；`/file/sync` 使用 LLM 提取文档主题，并将主题写入 `file.topic` 字段，多个主题使用 `|` 分隔，例如 `合同管理|项目工程|审计监督`。同时，文本、图片和表格会生成不同类型的 `file_chunk`，写入关系库并同步到 Milvus。
+
+主题也会同步到 Milvus，记录类型为 `file.topic`，且统一使用 `file_id=0`，不绑定具体文件。同步前按主题文本和类型精确检查，已存在的主题不会重复写入。
 
 ## Skill 与 MCP
 
@@ -119,7 +125,7 @@ public/skills/{skill_name}/
 当前主要 Skill：
 
 - `kb-qa`：知识库问答，结合 MCP 工具和授权文档回答问题
-- `extract-image-info`：从文档 Markdown 中提取图片信息
+- `generate-report`：基于结构化数据和知识库资料编制单井、井组或区块开发分析报告草稿
 
 MCP 提供可组合的基础工具：
 
@@ -129,8 +135,11 @@ MCP 提供可组合的基础工具：
 - `io.read`
 - `io.write`
 - `vector.search`
+- `task.log.add`
 
 具体业务流程由 Chat、Skill 或 Task 编排，不在 MCP 中实现完整业务模型。
+
+MCP 通过 `forward_auth: true` 透传当前请求的 `Authorization` 头。`task.log.add` 从 MCP 请求上下文读取该 Token，并调用主服务的 `/task/log` 接口；Token 不作为模型可见的工具参数。
 
 ### 知识库检索流程
 
@@ -141,7 +150,19 @@ MCP 提供可组合的基础工具：
 - `types`：可选内容类型，如 `file.text`、`file.image`、`file.table`；不传时不按类型过滤。
 - `limit`：最终返回的 XML 文档块数，默认 `5`；设为 `0` 返回全部。
 
-正文检索会先对命中的子 chunk 回查父 chunk，使用父级完整文本并按父级去重。随后按文档和内容类型合并片段，块内按 `chunk_id` 升序拼接；reranker 对合并后的文档块排序，再应用 `limit`。工具只返回供模型作为知识背景的 XML 字符串，每个 `<file>` 仅包含 `file_id`、`file_name` 两个属性，不单独返回引用 JSON。
+正文检索会先对命中的子 chunk 回查父 chunk，使用父级完整文本并按父级去重。随后按文档和内容类型合并片段，块内按 `chunk_id` 升序拼接；reranker 对合并后的文档块排序，再应用 `limit`。工具只返回供模型作为知识背景的 XML 字符串，不单独返回引用 JSON。
+
+XML 结构如下：
+
+```xml
+<file file_id="1001" file_name="会议纪要.docx">
+  <chunk chunk_id="20">
+    父级 chunk 正文
+  </chunk>
+</file>
+```
+
+同一文档的多个父级 chunk 会合并到同一个 `<file>` 中，并按 `chunk_id` 排序；`score` 和 `rerank_score` 不写入 XML。
 
 ## 目录结构
 
@@ -165,5 +186,6 @@ run.py        主服务入口
 - MCP 和主服务应使用同一份配置，且应先启动 MCP。
 - 向量参数直接使用 Milvus collection 名称，不进行别名映射。
 - 知识库检索类型通过 `types` 指定；留空时不添加类型过滤。
+- 文件同步时主题由指定的 LLM 提取；使用 Ali 模型时，将 `/file/sync` 的 `image_llm` 设置为对应的 Ali 模型名称。
 - 任务接口依赖 Redis；任务执行状态和日志可通过 `/task`、`/task/log` 查询。
 - 不要将真实配置、模型密钥和生产数据库凭据复制到公开环境。
