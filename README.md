@@ -108,9 +108,9 @@ public/files/{file_id}/
 
 上传负责保存文件记录和文件级信息。要生成知识片段并完成知识库检索，还需要调用 `/file/parse` 和 `/file/sync`。
 
-`/file/parse` 将原始文件转换为 HTML 和 Markdown；`/file/sync` 使用 LLM 提取文档主题，并将主题写入 `file.topic` 字段，多个主题使用 `|` 分隔，例如 `合同管理|项目工程|审计监督`。同时，文本、图片和表格会生成不同类型的 `file_chunk`，写入关系库并同步到 Milvus。
+`/file/parse` 将原始文件转换为 HTML 和 Markdown；`/file/sync` 使用 LLM 提取文档 Wiki，并将包含主题、时间、地点、人物、事务、关键词六要素的 XML 写入 `file.wiki` 字段。同时，文本、图片和表格会生成不同类型的 `file_chunk`，写入关系库并同步到 Milvus。
 
-主题也会同步到 Milvus，记录类型为 `file.topic`，每个文件的主题记录绑定该文件的 `file_id`；同名主题在不同文件中分别保留。文件重新同步时，先清理该文件旧的主题向量，再写入最新主题。
+Wiki 也会同步到 Milvus，记录类型为 `file.wiki`，每个文件的 Wiki 记录绑定该文件的 `file_id`；同名 Wiki 在不同文件中分别保留。文件重新同步时，先清理该文件旧的 Wiki 向量，再写入最新 Wiki。
 
 ## Skill 与 MCP
 

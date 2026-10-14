@@ -202,17 +202,17 @@ class ExecuteSqlTool(Tool):
         ])
 
 
-class SearchFileTopic(Tool):
+class SearchFileWiki(Tool):
 
-    name = "dao.file.topic.search"
-    description = "按一个或多个主题模糊查询文件表，返回相关文档信息。"
+    name = "dao.file.wiki.search"
+    description = "按一个或多个 Wiki 模糊查询文件表，返回相关文档信息。"
     registered = True
 
     def run(
             self,
-            topics: Annotated[
+            wikis: Annotated[
                 str | list[str],
-                Field(description="从 vector.file.topic.search 返回的候选主题"),
+                Field(description="从 vector.file.wiki.search 返回的候选 Wiki"),
             ],
             page_no: Annotated[
                 int,
@@ -233,21 +233,21 @@ class SearchFileTopic(Tool):
         if page_size < 1:
             raise ValueError("page_size 必须大于等于 1")
 
-        raw = topics
-        if isinstance(topics, str):
+        raw = wikis
+        if isinstance(wikis, str):
             try:
-                parsed = json.loads(topics)
+                parsed = json.loads(wikis)
             except json.JSONDecodeError:
                 parsed = None
             if isinstance(parsed, list):
                 raw = parsed
         values = list(dict.fromkeys(
-            str(topic).strip()
-            for topic in shared.util.list_(raw)
-            if str(topic).strip()
+            str(wiki).strip()
+            for wiki in shared.util.list_(raw)
+            if str(wiki).strip()
         ))
         if not values:
-            raise ValueError("topics 不能为空")
+            raise ValueError("wikis 不能为空")
 
         table = sa.table(
             "file",
@@ -255,21 +255,21 @@ class SearchFileTopic(Tool):
             sa.column("name", sa.VARCHAR),
             sa.column("ext", sa.VARCHAR),
             sa.column("type", sa.VARCHAR),
-            sa.column("topic", sa.TEXT),
+            sa.column("wiki", sa.TEXT),
         )
         conditions = [
-            table.c.topic.like(
-                f"%{topic.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%",
+            table.c.wiki.like(
+                f"%{wiki.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%",
                 escape="\\",
             )
-            for topic in values
+            for wiki in values
         ]
         stmt = dao.select(
             table.c.id.label("file_id"),
             table.c.name.label("file_name"),
             table.c.ext.label("file_ext"),
             table.c.type.label("file_type"),
-            table.c.topic.label("matched_topics"),
+            table.c.wiki.label("matched_wikis"),
         ).where(
             sa.or_(*conditions),
         )
@@ -287,14 +287,14 @@ class SearchFileTopic(Tool):
 
         rows = list(dao.execute(stmt))
         pages = (total + page_size - 1) // page_size
-        data = [["文件ID", "文件名", "扩展名", "类型", "主题"]]
+        data = [["文件ID", "文件名", "扩展名", "类型", "Wiki"]]
         data.extend([
             ["" if value is None else str(value) for value in row]
             for row in rows
         ])
         return "\n\n".join([
-            "# Topic 匹配文档",
-            f"> 候选主题：{'、'.join(values)}",
+            "# Wiki 匹配文档",
+            f"> 候选 Wiki：{'、'.join(values)}",
             f"> 第 {page_no}/{pages or 1} 页，本页 {len(rows)} 条，共 {total} 条",
             f"> 是否有下一页：{'是' if page_no < pages else '否'}",
             shared.util.markdown.table(data),

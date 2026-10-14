@@ -156,13 +156,38 @@ class FileTable(TableSchema):
             sa.Column("md5", sa.VARCHAR(512), nullable=False, default="", comment="文件md5", ),
             sa.Column("url", sa.TEXT, nullable=False, default="", comment="路径：本地、网络", ),
             sa.Column("extra", sa.JSON, nullable=False, default="", comment="文件信息，以json存储", ),
-            sa.Column("topic", sa.TEXT, nullable=False, default="", comment="文件关键字，使用`|`分割。譬如：合同管理|项目工程，并与Milvus同步。", ),
+            sa.Column("wiki", sa.TEXT, nullable=False, default="", comment="文件Wiki，描述文档的主题、时间、地点、人物、事务、关键词", ),
             sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注", ),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID", ),
             sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳", ),
             sa.PrimaryKeyConstraint("id"),
             sa.UniqueConstraint("md5"),
         )
+
+    def create_table(
+            self,
+            name: str = "",
+            comment: str = "",
+            checkfirst: bool = True,
+    ) -> None:
+        super().create_table(
+            name=name,
+            comment=comment,
+            checkfirst=checkfirst,
+        )
+        table_name = name or self.TABLE_NAME
+        columns = {
+            column["name"]
+            for column in sa.inspect(self.state.dao.client).get_columns(
+                table_name,
+            )
+        }
+        if "topic" in columns and "wiki" not in columns:
+            with self.state.dao.begin() as tx:
+                tx.execute(sa.text(
+                    f'ALTER TABLE "{table_name}" '
+                    'RENAME COLUMN "topic" TO "wiki"'
+                ))
 
 
 class FileChunkTable(TableSchema):

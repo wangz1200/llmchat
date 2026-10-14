@@ -35,7 +35,7 @@ class QueryFileFromDao:
             t_file.c.md5.label("file_md5"),
             t_file.c.url.label("file_url"),
             t_file.c.extra.label("file_extra"),
-            t_file.c.topic.label("file_topic"),
+            t_file.c.wiki.label("file_wiki"),
             t_file.c.remark.label("file_remark"),
             t_file.c.created_by.label("user_id"),
             t_file.c.created_at.label("datetime"),

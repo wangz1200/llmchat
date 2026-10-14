@@ -377,16 +377,21 @@ class SearchVectorTool(Tool):
             self,
             text: Annotated[str, Field(description="关键字")],
             vector: Annotated[str, Field(description="已配置的 Milvus collection 名称")],
-            limit: Annotated[int, Field(description="重排后最大返回数量；0 表示返回全部")] = 10,
+            limit: Annotated[int, Field(description="单页返回数量；正数只返回当前页，0 表示从 offset 开始滚动返回全部") ] = 30,
+            offset: Annotated[int, Field(description="分页偏移量，从 0 开始；查询下一页时必须传 offset + limit，不要重复相同 offset") ] = 0,
             score: Annotated[float, Field(description="相似度分数")] = 0.5,
             types: Annotated[
                 str | list[str] | None,
                 Field(description="要检索的文档类型，如 file.topic file.text file.image file.table；留空时不添加类型过滤"),
             ] = None,
             file_id: Annotated[
-                int | str | list[int | str] | None,
-                Field(description="限定检索的文件 ID，可传单个或多个；留空时不按文件过滤"),
+                str | list[str] | None,
+                Field(description="限定检索的文件 ID，可传单个字符串或字符串数组；留空时不按文件过滤"),
             ] = None,
+            use_child: Annotated[
+                bool,
+                Field(description="是否检索子级 chunk；False 时默认只检索 pid=0 的父级 chunk"),
+            ] = False,
     ) -> str:
         text = str(text or "").strip()
         if not text:
@@ -397,7 +402,10 @@ class SearchVectorTool(Tool):
         limit = int(limit)
         if limit < 0:
             raise ValueError("limit 不能小于 0")
-        window_limit = self.window_size
+        offset = int(offset)
+        if offset < 0:
+            raise ValueError("offset 不能小于 0")
+        window_limit = limit or self.window_size
         filters = []
         if types:
             values = types if isinstance(types, list) else str(types).split(",")
@@ -413,7 +421,15 @@ class SearchVectorTool(Tool):
                 )
                 filters.append(f"type in [{type_values}]")
         if file_id is not None:
-            raw_ids = file_id if isinstance(file_id, list) else [file_id]
+            raw_ids = file_id
+            if isinstance(file_id, str):
+                try:
+                    parsed_ids = json.loads(file_id)
+                except json.JSONDecodeError:
+                    parsed_ids = None
+                raw_ids = parsed_ids if isinstance(parsed_ids, list) else [file_id]
+            if not isinstance(raw_ids, list):
+                raw_ids = [raw_ids]
             file_ids = []
             for value in raw_ids:
                 try:
@@ -427,6 +443,8 @@ class SearchVectorTool(Tool):
             if not file_ids:
                 raise ValueError("file_id 列表不能为空")
             filters.append(f"file_id in [{','.join(map(str, file_ids))}]")
+        if not use_child:
+            filters.append("pid == 0")
         filter_ = " AND ".join(filters) or None
         res = self.state.embedder.embed(
             text=text,
@@ -450,9 +468,9 @@ class SearchVectorTool(Tool):
             vector=collection,
         )
         results = []
-        search_offset = 0
+        search_offset = offset
         while True:
-            window = self.state.vector.search(
+            page = self.state.vector.search(
                 emb=query_vector,
                 collection=collection,
                 fields=fields,
@@ -461,12 +479,12 @@ class SearchVectorTool(Tool):
                 score=score,
                 offset=search_offset,
             )
-            if not window:
+            if not page:
                 break
-            results.extend(window)
-            search_offset += len(window)
-            if len(window) < window_limit:
+            results.extend(page)
+            if limit or len(page) < window_limit:
                 break
+            search_offset += len(page)
         if not results:
             return ""
         results = self.resolve_parent_chunks(results)
@@ -485,20 +503,21 @@ class SearchVectorTool(Tool):
         )
 
 
-class SearchFileTopic(Tool):
+class SearchFileWiki(Tool):
 
-    name = "vector.file.topic.search"
-    description = "在 file.topic 向量中检索相似主题，返回去重后的主题名称。"
+    name = "vector.file.wiki.search"
+    description = "在 file.wiki 向量中检索相关 Wiki，返回带 file_id 的 XML。"
     registered = True
     window_size = 100
 
     def run(
             self,
-            text: Annotated[str, Field(description="用户问题或主题描述")],
+            text: Annotated[str, Field(description="用户问题或 Wiki 描述")],
             vector: Annotated[str, Field(description="已配置的 Milvus collection 名称")],
-            limit: Annotated[int, Field(description="最多返回的主题数；0 表示返回全部")] = 10,
-            score: Annotated[float, Field(description="向量相似度阈值")] = 0.7,
-    ) -> list[str]:
+            limit: Annotated[int, Field(description="单页返回文件数；正数只返回当前页，0 表示从 offset 开始滚动返回全部")] = 30,
+            offset: Annotated[int, Field(description="分页偏移量，从 0 开始；查询下一页时必须传 offset + limit，不要重复相同 offset") ] = 0,
+            score: Annotated[float, Field(description="向量相似度阈值")] = 0.3,
+    ) -> str:
         text = str(text or "").strip()
         collection = str(vector or "").strip()
         limit = int(limit)
@@ -508,6 +527,10 @@ class SearchFileTopic(Tool):
             raise ValueError("vector collection 名称不能为空")
         if limit < 0:
             raise ValueError("limit 不能小于 0")
+        offset = int(offset)
+        if offset < 0:
+            raise ValueError("offset 不能小于 0")
+        window_limit = limit or self.window_size
 
         result = self.state.embedder.embed(text=text)
         data = result.get("data") if isinstance(result, dict) else None
@@ -519,27 +542,40 @@ class SearchFileTopic(Tool):
             raise ValueError("Embedding 服务返回向量格式错误")
 
         rows = []
-        offset = 0
-        size = limit or self.window_size
+        search_offset = offset
         while True:
-            batch = self.state.vector.search(
+            page = self.state.vector.search(
                 emb=query,
                 collection=collection,
                 fields=["id", "type", "file_id", "text"],
-                filter_='type == "file.topic"',
-                limit=size,
+                filter_='type == "file.wiki"',
+                limit=window_limit,
                 score=float(score),
-                offset=offset,
+                offset=search_offset,
             )
-            if not batch:
+            if not page:
                 break
-            rows.extend(batch)
-            if limit or len(batch) < size:
+            rows.extend(page)
+            if limit or len(page) < window_limit:
                 break
-            offset += len(batch)
-        topics = []
+            search_offset += len(page)
+        file_ids = set()
+        wiki_nodes = []
         for row in rows:
-            topic = str(row.get("text") or "").strip()
-            if topic and topic not in topics:
-                topics.append(topic)
-        return topics
+            file_id = str(row.get("file_id") or "").strip()
+            wiki = str(row.get("text") or "").strip()
+            if (
+                    file_id
+                    and file_id != "0"
+                    and file_id not in file_ids
+                    and wiki
+            ):
+                file_ids.add(file_id)
+                node = Element("wiki", {"file_id": file_id})
+                node.text = f"\n{wiki}\n"
+                wiki_nodes.append(tostring(node, encoding="unicode"))
+                if limit and len(wiki_nodes) >= limit:
+                    break
+        if not wiki_nodes:
+            return "<wikis></wikis>"
+        return "<wikis>\n" + "\n".join(wiki_nodes) + "\n</wikis>"
