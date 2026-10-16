@@ -24,6 +24,10 @@ class TaskWorker:
         self.state = State.load_from_config_file(
             file_path=config
         )
+        from app import service
+        service.init(
+            state=self.state,
+        )
         self.store = TaskStore(
             state=self.state,
         )
@@ -215,6 +219,10 @@ class SyncFileTask:
         file_id = data.get("file_id")
         if not file_id:
             raise ValueError("文件同步任务缺少 file_id")
+        llm = str(data.get("llm") or "").strip()
+        vlm = str(data.get("vlm") or "").strip()
+        if not llm:
+            raise ValueError("文件同步任务缺少 llm")
         self._log(
             task_id=task_id,
             user_id=user_id,
@@ -227,7 +235,8 @@ class SyncFileTask:
             split_size=int(data.get("split_size", 300)),
             overlap=int(data.get("overlap", 30)),
             vector=str(data.get("vector", "default")),
-            llm=str(data.get("image_llm", data.get("llm", "llm"))),
+            llm=llm,
+            vlm=vlm,
         )
         self._log(
             task_id=task_id,

@@ -531,13 +531,57 @@ def convert_pdf_to_docx(
     file_path = Path(file_path)
     if file_path.suffix.lower() != ".pdf":
         raise Exception("不是pdf文件。")
-    cv = Converter(
-        pdf_file=file_path.absolute().__str__(),
-    )
     save_path = (
         Path(save_path)
         if save_path
         else file_path.with_suffix(".docx")
+    )
+    # 扫描型 PDF 没有可提取文字。pdf2docx 在处理这类页面图像时，
+    # 可能按 PDF 坐标系反向写入图片，导致生成的 DOCX 页面倒置。
+    # 直接按页面渲染并写入 DOCX，保留页面的正常视觉方向。
+    try:
+        import fitz
+        from docx import Document
+        from docx.shared import Inches, Pt
+    except ImportError:
+        fitz = None
+    if fitz is not None:
+        pdf = fitz.open(file_path.absolute().__str__())
+        try:
+            scanned = all(not page.get_text("text").strip() for page in pdf)
+            if scanned and len(pdf):
+                document = Document()
+                first_page = pdf[0]
+                page_width = float(first_page.rect.width) / 72
+                page_height = float(first_page.rect.height) / 72
+                for section in document.sections:
+                    section.page_width = Inches(page_width)
+                    section.page_height = Inches(page_height)
+                    section.top_margin = Pt(0)
+                    section.bottom_margin = Pt(0)
+                    section.left_margin = Pt(0)
+                    section.right_margin = Pt(0)
+                from tempfile import TemporaryDirectory
+                with TemporaryDirectory(prefix="llmchat-pdf-") as temp_dir:
+                    for index, page in enumerate(pdf):
+                        image_path = Path(temp_dir, f"page-{index + 1}.png")
+                        pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                        pixmap.save(image_path.__str__())
+                        paragraph = document.add_paragraph()
+                        paragraph.paragraph_format.space_before = Pt(0)
+                        paragraph.paragraph_format.space_after = Pt(0)
+                        paragraph.add_run().add_picture(
+                            image_path.__str__(),
+                            width=Inches(page_width),
+                        )
+                        if index < len(pdf) - 1:
+                            document.add_page_break()
+                    document.save(save_path.__str__())
+                return save_path
+        finally:
+            pdf.close()
+    cv = Converter(
+        pdf_file=file_path.absolute().__str__(),
     )
     cv.convert(
         save_path.absolute().__str__(),

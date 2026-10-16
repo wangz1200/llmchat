@@ -2,6 +2,7 @@
 .idea/
 .vscode/
 .claude/
+.tmp/
 /app/dev/data/
 /public/*
 !/public/skills/

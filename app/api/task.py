@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app import shared
 from app.api.base import Result
 from app.service.task import (
-    service as task_service,
+    task as task_service,
 )
 
 

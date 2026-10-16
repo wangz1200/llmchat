@@ -507,19 +507,22 @@ class AddTaskToCache:
     def __call__(
             self,
             data: dict | list[dict],
-            name: str = "channel",
+            name: str = "",
             token: str = "",
     ) -> None:
         data = shared.util.list_(data)
         if not data:
             raise ValueError("任务缓存数据不能为空")
+        queue_name = str(name or self.state.config.redis.name).strip()
+        if not queue_name:
+            raise ValueError("任务队列名称不能为空")
         for item in data:
             value = dict(item)
             if token:
                 value["token"] = token
             self.state.redis.push(
                 data=value,
-                name=name,
+                name=queue_name,
             )
 
 
