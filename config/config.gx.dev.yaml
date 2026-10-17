@@ -9,7 +9,7 @@ server:
   token_key: 0123456789_0123456789_0123456789
   
 
-database:
+dao:
   type: postgresql
   driver: postgresql+psycopg2
   host: 192.168.255.14
@@ -120,3 +120,6 @@ lm:
     top_p: 0.95
     top_k: 20
 
+
+domain:
+  url:

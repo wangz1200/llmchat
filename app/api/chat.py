@@ -29,6 +29,7 @@ class ChatReq(BaseModel):
     recursion_limit: int = Field(default=32, ge=1)
     thinking: bool = False
     kb: str | int | bool | None = True
+    db: str | int | list[str | int] | bool | None = None
     score: float = Field(default=0.7, ge=0, le=1)
 
 
@@ -198,6 +199,7 @@ async def chat_req(
             recursion_limit=req.recursion_limit,
             thinking=req.thinking,
             kb=req.kb,
+            db=req.db,
             score=req.score,
         ),
         headers=STREAM_HEADERS,

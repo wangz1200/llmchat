@@ -1,0 +1,44 @@
+INFO:     Started server process [6616]
+INFO:     Waiting for application startup.
+[INFO] StreamableHTTP session manager started
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:21001 (Press CTRL+C to quit)
+[INFO] Created new transport with session ID: 022a5b337acf4f25b7463ce0d655fb5d
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: 022a5b337acf4f25b7463ce0d655fb5d
+[INFO] Created new transport with session ID: e97030c5744d489dbe65c60724b28c46
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: e97030c5744d489dbe65c60724b28c46
+[INFO] Created new transport with session ID: f26c5618e4964b908e4fd1e85d5fbba4
+[INFO] Processing request of type CallToolRequest
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: f26c5618e4964b908e4fd1e85d5fbba4
+[INFO] Created new transport with session ID: c62c2b8cf1444672afe2a7629d95f0c8
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: c62c2b8cf1444672afe2a7629d95f0c8
+[INFO] Created new transport with session ID: af3e3c73b9d248cba73e35fbd0a1e70f
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: af3e3c73b9d248cba73e35fbd0a1e70f
+[INFO] Created new transport with session ID: 4a4b43857a2c40d4b8c0a58b3618f2ab
+[INFO] Processing request of type CallToolRequest
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: 4a4b43857a2c40d4b8c0a58b3618f2ab
+[INFO] Created new transport with session ID: 91f6b12ecb694c70b833f14a94200e9a
+[INFO] Processing request of type CallToolRequest
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: 91f6b12ecb694c70b833f14a94200e9a
+[INFO] Created new transport with session ID: d36b8abb8fc148568d863873e31876c3
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: d36b8abb8fc148568d863873e31876c3
+[INFO] Created new transport with session ID: c842097478604b6b95b223880dd4b2be
+[INFO] Processing request of type CallToolRequest
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: c842097478604b6b95b223880dd4b2be
+[INFO] Created new transport with session ID: 19e7f90e44ab4e0283109994d961df9d
+[INFO] Processing request of type CallToolRequest
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: 19e7f90e44ab4e0283109994d961df9d
+[INFO] Created new transport with session ID: 65dc9cf93f7b4fe3adc940a66f6efdd9
+[INFO] Processing request of type CallToolRequest
+[INFO] Processing request of type ListToolsRequest
+[INFO] Terminating session: 65dc9cf93f7b4fe3adc940a66f6efdd9

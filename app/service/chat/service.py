@@ -19,7 +19,21 @@ from .base import *
 
 class ChatService:
 
-    SKILL_NAME = "kb-qa"
+    MCP_TOOLS = {
+        "kb": {
+            "vector.search",
+            "vector.file.wiki.search",
+            "dao.file.wiki.search",
+            "dao.kb.table.list",
+            "dao.kb.table.definition.show",
+            "dao.kb.sql.execute",
+        },
+        "db": {
+            "dao.table.list",
+            "dao.table.definition.show",
+            "dao.sql.execute",
+        },
+    }
 
     def __init__(
             self,
@@ -99,12 +113,11 @@ class ChatService:
 
     def prepare_skill(
             self,
-            kb: str | int | bool | None = None,
-            db: str | int | bool | None = None,
+            kb: str | int | list[str | int] | bool | None = None,
+            db: str | int | list[str | int] | bool | None = None,
             score: float = 0.7,
     ) -> shared.skill.Skill | None:
-        if kb and db:
-            raise ValueError("kb 和 db 不能同时启用")
+        modes = []
         if kb:
             if self.skill is None:
                 raise RuntimeError("ChatService 尚未初始化 SkillManager")
@@ -118,16 +131,39 @@ class ChatService:
                 raise ValueError(
                     "知识库问答需要且只能配置一个 type 为 kb 的 vector collection"
                 )
-            return replace(
+            kb_skill = replace(
                 skill,
                 prompt=skill.render_prompt(
                     score=f"{float(score):.6f}",
                     vector_collection=collections[0],
                 ),
+                allowed_tools=sorted(self.MCP_TOOLS["kb"]),
             )
+            modes.append(("kb", kb_skill))
         if db:
-            raise NotImplementedError("db 问答尚未实现")
-        return None
+            if self.skill is None:
+                raise RuntimeError("ChatService 尚未初始化 SkillManager")
+            db_skill = self.skill.get(name="db-qa")
+            db_skill = replace(
+                db_skill,
+                allowed_tools=sorted(self.MCP_TOOLS["db"]),
+            )
+            modes.append(("db", db_skill))
+        if not modes:
+            return None
+        if len(modes) == 1:
+            return modes[0][1]
+        kb_skill = modes[0][1]
+        db_skill = modes[1][1]
+        return replace(
+            kb_skill,
+            prompt=f"{kb_skill.prompt}\n\n{db_skill.prompt}",
+            description="结合知识库和关系数据库回答问题。",
+            allowed_tools=sorted(
+                self.MCP_TOOLS["kb"] | self.MCP_TOOLS["db"]
+            ),
+            mcp={**kb_skill.mcp, **db_skill.mcp},
+        )
 
     async def create_agent(
             self,

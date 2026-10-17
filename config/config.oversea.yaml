@@ -10,7 +10,7 @@ server:
   token_key: 0123456789_0123456789_0123456789
   
 
-database:
+dao:
   type: kingbase
   driver: postgresql+psycopg2
   host: 39.96.81.29

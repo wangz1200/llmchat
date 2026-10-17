@@ -247,3 +247,34 @@ class TaskLogTable(TableSchema):
             sa.PrimaryKeyConstraint("id"),
         )
 
+
+class ReportTable(TableSchema):
+
+    TABLE_NAME: str = "report"
+    TABLE_COMMENT: str = "报告生成记录"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="报告ID"),
+            sa.Column("type", sa.VARCHAR(512), nullable=False, default="", comment="报告类型"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.INT, nullable=False, default=0, comment="创建时间"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+
+
+class ReportTemplateTable(TableSchema):
+
+    TABLE_NAME: str = "report_template"
+    TABLE_COMMENT: str = "报告生成模板"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="报告模板ID"),
+            sa.Column("type", sa.VARCHAR(512), nullable=False, default="", comment="报告类型"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.INT, nullable=False, default=0, comment="创建时间"),
+            sa.PrimaryKeyConstraint("id"),
+        )

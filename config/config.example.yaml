@@ -9,7 +9,7 @@ server:
   token_key: change-me
   debug: false
 
-database:
+dao:
   type: postgresql
   driver: postgresql+psycopg2
   host: 127.0.0.1

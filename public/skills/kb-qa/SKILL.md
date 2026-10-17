@@ -7,9 +7,9 @@ allowed-tools:
   - vector.search
   - vector.file.wiki.search
   - dao.file.wiki.search
-  - dao.table.list
-  - dao.table.definition.show
-  - dao.sql.execute
+  - dao.kb.table.list
+  - dao.kb.table.definition.show
+  - dao.kb.sql.execute
 ---
 
 # 知识库问答助手
@@ -113,8 +113,17 @@ Wiki 核验完成后，调用 `vector.search`：
 
 ## 数据库问答
 
-- 数据库问题先调用 `dao.table.list`，再调用 `dao.table.definition.show` 确认真实表名、字段和类型，最后调用 `dao.sql.execute`。
-- SQL 只允许只读查询，使用 `SELECT`；不得猜测表名、字段名或数据关系。
+- 查询对象、时间范围、统计口径或筛选条件会影响结果时，如果用户没有提供且历史上下文也不能确定，先询问缺失条件，不调用数据库工具。
+- 数据库问题先调用 `dao.kb.table.list`，再调用 `dao.kb.table.definition.show` 确认 `file`、`file_chunk` 的字段和类型，最后调用 `dao.kb.sql.execute`。
+- `dao.kb.table.list` 或 `dao.kb.table.definition.show` 失败、未返回目标表或未返回所需字段时，停止后续 SQL 查询，并说明缺少的证据。
+- SQL 只允许执行单条只读 `SELECT` 或 `WITH` 查询；不得猜测表名、字段名或数据关系。
+
+### 知识库专用数据表工具
+
+- `dao.kb.table.list`：无参数调用，使用默认数据源，列出知识库相关的 `file` 和 `file_chunk` 数据表。
+- `dao.kb.table.definition.show`：无参数调用，使用默认数据源，返回 `file` 和 `file_chunk` 的表定义、字段类型、可空性、默认值、主键和备注。
+- 这两个工具已经固定数据源和目标表，不需要也不能传入数据库标识或其他表名。
+- 只有完成上述表发现和表定义确认后，才调用 `dao.kb.sql.execute` 查询文件或文件分块数据。该工具固定使用默认数据源，无需传入 `db`。
 - 用户询问知识库文档数量时，统计口径为文件表中 `type = 'kb'` 的记录，使用：
 
 ```sql

@@ -26,6 +26,12 @@ class Server:
 
 
 @dataclass
+class Domain:
+
+    url: str = ""
+
+
+@dataclass
 class DAO:
 
     type: str
@@ -257,6 +263,7 @@ class Config:
 
     root: Root
     server: Server
+    domain: Domain
     dao: DAO
     vector: Vector
     graph: Graph
@@ -284,14 +291,23 @@ class Config:
             debug=data["server"].get("debug", False),
             public_url=str(data["server"].get("public_url") or "").strip(),
         )
+        domain_data = data.get("domain") or {}
+        if not isinstance(domain_data, dict):
+            raise ValueError("配置中的 domain 段必须是对象")
+        domain = Domain(
+            url=str(domain_data.get("url") or "").strip(),
+        )
+        dao_data = data.get("dao")
+        if not isinstance(dao_data, dict):
+            raise ValueError("配置缺少 dao 段")
         dao = DAO(
-            type=data["database"]["type"],
-            driver=data["database"]["driver"],
-            host=data["database"]["host"],
-            port=data["database"]["port"],
-            user=data["database"]["user"],
-            password=data["database"]["password"],
-            name=data["database"]["name"]
+            type=dao_data["type"],
+            driver=dao_data["driver"],
+            host=dao_data["host"],
+            port=dao_data["port"],
+            user=dao_data["user"],
+            password=dao_data["password"],
+            name=dao_data["name"]
         )
         vector_data = data["vector"]
         collection_data = vector_data.get("collection") or []
@@ -376,6 +392,7 @@ class Config:
         return cls(
             root=root,
             server=server,
+            domain=domain,
             dao=dao,
             vector=vector,
             graph=graph,
