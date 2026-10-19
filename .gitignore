@@ -3,6 +3,7 @@
 .vscode/
 .claude/
 .tmp/
+tmp/
 /app/dev/data/
 /public/*
 !/public/skills/

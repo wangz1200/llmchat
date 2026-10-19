@@ -5,11 +5,9 @@
 [startup] init services ...
 [startup] init routes ...
 [startup] done
-INFO:     127.0.0.1:59301 - "GET /docs HTTP/1.1" 200 OK
-INFO:     127.0.0.1:59302 - "POST /auth/login HTTP/1.1" 200 OK
-INFO:     127.0.0.1:51805 - "POST /auth/login HTTP/1.1" 200 OK
-INFO:     127.0.0.1:51805 - "POST /chat/chat HTTP/1.1" 200 OK
-INFO:     127.0.0.1:57572 - "POST /auth/login HTTP/1.1" 200 OK
-INFO:     127.0.0.1:57572 - "POST /chat/chat HTTP/1.1" 200 OK
-INFO:     127.0.0.1:56684 - "POST /auth/login HTTP/1.1" 200 OK
-INFO:     127.0.0.1:56684 - "POST /chat/chat HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51670 - "POST /auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51670 - "POST /chat/chat HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58817 - "POST /auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58817 - "POST /chat/chat HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51711 - "POST /auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51711 - "POST /chat/chat HTTP/1.1" 200 OK

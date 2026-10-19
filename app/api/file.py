@@ -77,7 +77,7 @@ class FileSyncReq(BaseModel):
     split_size: int = 300
     vector: str = "default"
     image_llm: str = "llm"
-    extract_image: bool = True
+    type_: str | list[str] | None = None
     rebuild: bool = True
 
     def data_(self, user_id: str | int = 0):
@@ -290,6 +290,7 @@ async def sync_file_req(
             split_size=req.split_size,
             vector=req.vector,
             llm=req.image_llm,
+            type_=req.type_,
         )
         res.data = result
         res.msg = "文件同步成功"

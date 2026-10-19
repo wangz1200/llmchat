@@ -451,6 +451,7 @@ class SyncFile:
             overlap: int,
             llm: str,
             vlm: str,
+            type_: str | list[str] | None = None,
     ) -> dict:
         files = self.store.query_file_from_dao(
             file_id=file_ids,
@@ -479,11 +480,7 @@ class SyncFile:
             )
             extracted = self.extract_chunk(
                 html_path=html_path,
-                type_=[
-                    type_name
-                    for type_name in FILE_CHUNK_TYPE
-                    if vlm or type_name != FILE_IMAGE_TYPE
-                ],
+                type_=type_ or list(FILE_CHUNK_TYPE),
                 llm=llm,
                 chunk_size=chunk_size,
                 split_size=split_size,
@@ -655,6 +652,7 @@ class SyncFile:
             graph: str = "default",
             llm: str = "llm",
             vlm: str = "vlm",
+            type_: str | list[str] | None = None,
     ) -> dict:
         if chunk_size <= 0 or split_size <= 0:
             raise ValueError("chunk_size 和 split_size 必须大于 0")
@@ -680,6 +678,7 @@ class SyncFile:
             overlap=overlap,
             llm=llm,
             vlm=vlm,
+            type_=type_,
         )
         if vector:
             self.sync_vector(

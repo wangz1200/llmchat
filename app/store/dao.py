@@ -164,31 +164,6 @@ class FileTable(TableSchema):
             sa.UniqueConstraint("md5"),
         )
 
-    def create_table(
-            self,
-            name: str = "",
-            comment: str = "",
-            checkfirst: bool = True,
-    ) -> None:
-        super().create_table(
-            name=name,
-            comment=comment,
-            checkfirst=checkfirst,
-        )
-        table_name = name or self.TABLE_NAME
-        columns = {
-            column["name"]
-            for column in sa.inspect(self.state.dao.client).get_columns(
-                table_name,
-            )
-        }
-        if "topic" in columns and "wiki" not in columns:
-            with self.state.dao.begin() as tx:
-                tx.execute(sa.text(
-                    f'ALTER TABLE "{table_name}" '
-                    'RENAME COLUMN "topic" TO "wiki"'
-                ))
-
 
 class FileChunkTable(TableSchema):
 

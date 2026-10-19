@@ -1,21 +1,202 @@
-INFO:     Started server process [30120]
+INFO:     Started server process [30480]
 INFO:     Waiting for application startup.
 INFO:     Application startup complete.
 INFO:     Uvicorn running on http://0.0.0.0:20000 (Press CTRL+C to quit)
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] Received session ID: 022a5b337acf4f25b7463ce0d655fb5d
+[INFO] Received session ID: 32f186dd78e24be2a05175d33446344b
 [INFO] Negotiated protocol version: 2025-11-25
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
 [INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
 [INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
 [INFO] GET stream disconnected, reconnecting in 1000ms...
-[INFO] HTTP Request: POST http://10.133.95.100:9102/v1/chat/completions "HTTP/1.1 502 Bad Gateway"
-[INFO] Retrying request to /chat/completions in 0.453982 seconds
-[INFO] HTTP Request: POST http://10.133.95.100:9102/v1/chat/completions "HTTP/1.1 502 Bad Gateway"
-[INFO] Retrying request to /chat/completions in 0.997705 seconds
-[INFO] HTTP Request: POST http://10.133.95.100:9102/v1/chat/completions "HTTP/1.1 502 Bad Gateway"
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 63805a4220764a8691e38302968bae7a
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 210b94261dea4fbf8f930f44e8db6726
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: f28f7c72a10841bdb1cf5f7914ec5af3
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 030706907e7f4f97a6f52869dde17484
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 00cbf57f0cab4e6c9c2525c17be22fda
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: dfb85d1d1c91462393d91ed948dd5483
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 13b1c56c1c304b4b81c171c8478ef5f5
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 21106912ffc24f0a885c45715794bf0a
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 067876217a9e45208742ff296f29bdca
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
+[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] Received session ID: 2cf4ae8b985c45a68e44436a3e9ce0fb
+[INFO] Negotiated protocol version: 2025-11-25
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
+[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
+[INFO] GET stream disconnected, reconnecting in 1000ms...
 ERROR:    Exception in ASGI application
+  + Exception Group Traceback (most recent call last):
+  |   File "C:\ProgramFiles\Python\Lib\site-packages\sse_starlette\_utils.py", line 26, in collapse_excgroups
+  |     yield
+  |   File "C:\ProgramFiles\Python\Lib\site-packages\sse_starlette\sse.py", line 479, in __call__
+  |     async with anyio.create_task_group() as task_group:
+  |                ~~~~~~~~~~~~~~~~~~~~~~~^^
+  |   File "C:\ProgramFiles\Python\Lib\site-packages\anyio\_backends\_asyncio.py", line 811, in __aexit__
+  |     raise BaseExceptionGroup(
+  |         "unhandled errors in a TaskGroup", self._exceptions
+  |     ) from None
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\uvicorn\protocols\http\httptools_impl.py", line 422, in run_asgi
+    |     result = await app(  # type: ignore[func-returns-value]
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |         self.scope, self.receive, self.send
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     )
+    |     ^
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\uvicorn\middleware\proxy_headers.py", line 63, in __call__
+    |     return await self.app(scope, receive, send)
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\fastapi\applications.py", line 1159, in __call__
+    |     await super().__call__(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\applications.py", line 90, in __call__
+    |     await self.middleware_stack(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\middleware\errors.py", line 186, in __call__
+    |     raise exc
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\middleware\errors.py", line 164, in __call__
+    |     await self.app(scope, receive, _send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\middleware\sessions.py", line 88, in __call__
+    |     await self.app(scope, receive, send_wrapper)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\middleware\cors.py", line 88, in __call__
+    |     await self.app(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\middleware\exceptions.py", line 63, in __call__
+    |     await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    |     raise exc
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    |     await app(scope, receive, sender)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 18, in __call__
+    |     await self.app(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\routing.py", line 660, in __call__
+    |     await self.middleware_stack(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\routing.py", line 680, in app
+    |     await route.handle(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\routing.py", line 276, in handle
+    |     await self.app(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\fastapi\routing.py", line 134, in app
+    |     await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    |     raise exc
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    |     await app(scope, receive, sender)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\fastapi\routing.py", line 121, in app
+    |     await response(scope, receive, send)
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\sse_starlette\sse.py", line 478, in __call__
+    |     with collapse_excgroups():
+    |          ~~~~~~~~~~~~~~~~~~^^
+    |   File "C:\ProgramFiles\Python\Lib\contextlib.py", line 162, in __exit__
+    |     self.gen.throw(value)
+    |     ~~~~~~~~~~~~~~^^^^^^^
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\sse_starlette\_utils.py", line 34, in collapse_excgroups
+    |     raise exc
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\anyio\_core\_tasks.py", line 278, in _run_coro
+    |     retval = await self._coro
+    |              ^^^^^^^^^^^^^^^^
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\sse_starlette\sse.py", line 482, in cancel_on_finish
+    |     await coro()
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\sse_starlette\sse.py", line 360, in _stream_response
+    |     async for data in self.body_iterator:
+    |     ...<11 lines>...
+    |             raise SendTimeoutError()
+    |   File "C:\Users\Administrator\Desktop\repo\llmchat\app\service\chat\service.py", line 286, in chat
+    |     async for mode, event in chunks:
+    |     ...<104 lines>...
+    |                 )
+    |   File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\pregel\main.py", line 3492, in astream
+    |     raise GraphRecursionError(msg)
+    | langgraph.errors.GraphRecursionError: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+    | For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT
+    +------------------------------------
+
+During handling of the above exception, another exception occurred:
+
 Traceback (most recent call last):
   File "C:\ProgramFiles\Python\Lib\site-packages\uvicorn\protocols\http\httptools_impl.py", line 422, in run_asgi
     result = await app(  # type: ignore[func-returns-value]
@@ -78,95 +259,16 @@ Traceback (most recent call last):
     async for data in self.body_iterator:
     ...<11 lines>...
             raise SendTimeoutError()
-  File "C:\Users\Administrator\Desktop\repo\llmchat\app\service\chat\service.py", line 272, in chat
+  File "C:\Users\Administrator\Desktop\repo\llmchat\app\service\chat\service.py", line 286, in chat
     async for mode, event in chunks:
-    ...<92 lines>...
+    ...<104 lines>...
                 )
-  File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\pregel\main.py", line 3440, in astream
-    async for _ in runner.atick(
-    ...<16 lines>...
-            yield o
-  File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\pregel\_runner.py", line 557, in atick
-    _panic_or_proceed(
-    ~~~~~~~~~~~~~~~~~^
-        futures.done.union(f for f, t in futures.items() if t is not None),
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    ...<3 lines>...
-        handled_futures=handled_futures,
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    )
-    ^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\pregel\_runner.py", line 687, in _panic_or_proceed
-    raise exc
-  File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\pregel\_retry.py", line 744, in arun_with_retry
-    return await task.proc.ainvoke(task.input, config)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\_internal\_runnable.py", line 733, in ainvoke
-    input = await asyncio.create_task(
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^
-        step.ainvoke(input, config, **kwargs), context=context
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    )
-    ^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\_internal\_runnable.py", line 501, in ainvoke
-    ret = await self.afunc(*args, **kwargs)
-          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain\agents\factory.py", line 1495, in amodel_node
-    model_response = await _execute_model_async(request)
-                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain\agents\factory.py", line 1467, in _execute_model_async
-    output = await model_.ainvoke(messages)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_core\runnables\base.py", line 6017, in ainvoke
-    return await self.bound.ainvoke(
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-    ...<3 lines>...
-    )
-    ^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_core\language_models\chat_models.py", line 499, in ainvoke
-    llm_result = await self.agenerate_prompt(
-                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    ...<8 lines>...
-    )
-    ^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_core\language_models\chat_models.py", line 1860, in agenerate_prompt
-    return await self.agenerate(
-           ^^^^^^^^^^^^^^^^^^^^^
-        prompt_messages, stop=stop, callbacks=callbacks, **kwargs
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    )
-    ^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_core\language_models\chat_models.py", line 1818, in agenerate
-    raise exceptions[0]
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_core\language_models\chat_models.py", line 2108, in _agenerate_with_cache
-    async for chunk in self._astream(messages, stop=stop, **kwargs):
-    ...<21 lines>...
-        yielded = True
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_qwq\chat_models.py", line 937, in _astream
-    async for chunk in super()._astream(
-    ...<2 lines>...
-        yield chunk
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_openai\chat_models\base.py", line 1865, in _astream
-    _handle_openai_api_error(e)
-    ~~~~~~~~~~~~~~~~~~~~~~~~^^^
-  File "C:\ProgramFiles\Python\Lib\site-packages\langchain_openai\chat_models\base.py", line 1834, in _astream
-    response = await self.async_client.create(**payload)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\ProgramFiles\Python\Lib\site-packages\openai\resources\chat\completions\completions.py", line 2714, in create
-    return await self._post(
-           ^^^^^^^^^^^^^^^^^
-    ...<49 lines>...
-    )
-    ^
-  File "C:\ProgramFiles\Python\Lib\site-packages\openai\_base_client.py", line 1913, in post
-    return await self.request(cast_to, opts, stream=stream, stream_cls=stream_cls)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\ProgramFiles\Python\Lib\site-packages\openai\_base_client.py", line 1698, in request
-    raise self._make_status_error_from_response(err.response) from None
-openai.InternalServerError: Error code: 502
-During task with name 'model' and id '98d65dc5-5c7f-024d-4193-6ee80f21b0fe'
+  File "C:\ProgramFiles\Python\Lib\site-packages\langgraph\pregel\main.py", line 3492, in astream
+    raise GraphRecursionError(msg)
+langgraph.errors.GraphRecursionError: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] Received session ID: e97030c5744d489dbe65c60724b28c46
+[INFO] Received session ID: c8834d3bb02a46d788e8911dc985c309
 [INFO] Negotiated protocol version: 2025-11-25
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
 [INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
@@ -175,7 +277,7 @@ During task with name 'model' and id '98d65dc5-5c7f-024d-4193-6ee80f21b0fe'
 [INFO] GET stream disconnected, reconnecting in 1000ms...
 [INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] Received session ID: f26c5618e4964b908e4fd1e85d5fbba4
+[INFO] Received session ID: f54eaf836ff9417f9e770891c43ee4b2
 [INFO] Negotiated protocol version: 2025-11-25
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
 [INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
@@ -185,26 +287,16 @@ During task with name 'model' and id '98d65dc5-5c7f-024d-4193-6ee80f21b0fe'
 [INFO] GET stream disconnected, reconnecting in 1000ms...
 [INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] Received session ID: d36b8abb8fc148568d863873e31876c3
+[INFO] Received session ID: 42e13e824216435a9694759bf7cf36c3
 [INFO] Negotiated protocol version: 2025-11-25
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
 [INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] GET stream disconnected, reconnecting in 1000ms...
-[INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
-[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] Received session ID: c842097478604b6b95b223880dd4b2be
-[INFO] Negotiated protocol version: 2025-11-25
-[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
-[INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
 [INFO] HTTP Request: DELETE http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
 [INFO] GET stream disconnected, reconnecting in 1000ms...
 [INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] Received session ID: 19e7f90e44ab4e0283109994d961df9d
+[INFO] Received session ID: 967f2decec6a4d5595223cc7ef3cfc68
 [INFO] Negotiated protocol version: 2025-11-25
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
 [INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
@@ -214,7 +306,7 @@ During task with name 'model' and id '98d65dc5-5c7f-024d-4193-6ee80f21b0fe'
 [INFO] GET stream disconnected, reconnecting in 1000ms...
 [INFO] HTTP Request: POST https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions "HTTP/1.1 200 OK"
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"
-[INFO] Received session ID: 65dc9cf93f7b4fe3adc940a66f6efdd9
+[INFO] Received session ID: 7f3682c6cda54f9ebe27191afa3fe043
 [INFO] Negotiated protocol version: 2025-11-25
 [INFO] HTTP Request: POST http://127.0.0.1:21001/mcp "HTTP/1.1 202 Accepted"
 [INFO] HTTP Request: GET http://127.0.0.1:21001/mcp "HTTP/1.1 200 OK"

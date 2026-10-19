@@ -84,6 +84,20 @@ class ChatService:
             ensure_ascii=False,
         )
 
+    @staticmethod
+    def tool_text(
+            content: Any,
+    ) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "".join(
+                str(item.get("text") or "")
+                for item in content
+                if isinstance(item, dict) and item.get("type") == "text"
+            )
+        return str(content or "")
+
     def prepare_messages(
             self,
             content: str,
@@ -277,6 +291,7 @@ class ChatService:
                     if isinstance(message, ToolMessage):
                         tool_name = str(getattr(message, "name", None) or "")
                         tool_call_id = str(message.tool_call_id or "")
+                        tool_text = self.tool_text(message.content)
                         tool_content = str(message.content or "")
                         self.store.add_chat_log_to_dao(
                             data={
@@ -298,6 +313,17 @@ class ChatService:
                             },
                         )
                         order += 1
+                        if tool_name == "vector.search" and tool_text:
+                            yield self.build_message(
+                                {
+                                    "id": message_id,
+                                    "role": "reference",
+                                    "content": tool_text,
+                                },
+                                status="finished",
+                                name=tool_name,
+                                tool_call_id=tool_call_id,
+                            )
                         yield self.build_message(
                             {
                                 "id": message_id,

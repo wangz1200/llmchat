@@ -30,10 +30,10 @@ vector:
     user:
     password:
     collection: 
-      - name: kb_dev
+      - name: kb
         type: kb
         dim: 2560
-      # - name: audit_db_dev
+      # - name: db
       #   type: db
       #   dim: 2560
 
@@ -120,3 +120,6 @@ lm:
     top_p: 0.95
     top_k: 20
 
+
+domain:
+  url:

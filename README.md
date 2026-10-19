@@ -52,6 +52,13 @@ python -m script.mcp.server --config ./config/config.gx.dev.yaml --workers 1
 python run.py --config ./config/config.gx.dev.yaml --workers 1
 ```
 
+审计局开发环境使用 `config.audit.dev.yaml`：
+
+```bash
+python -m script.mcp.server --config ./config/config.audit.dev.yaml --workers 1
+python run.py --config ./config/config.audit.dev.yaml --workers 1
+```
+
 ### 启动主服务
 
 ```bash
@@ -116,7 +123,18 @@ public/files/{file_id}/
 
 上传负责保存文件记录和文件级信息。要生成知识片段并完成知识库检索，还需要调用 `/file/parse` 和 `/file/sync`。
 
-`/file/parse` 将原始文件转换为 HTML 和 Markdown；`/file/sync` 使用 LLM 提取文档 Wiki，并将包含主题、时间、地点、人物、事务、关键词六要素的 XML 写入 `file.wiki` 字段。同时，文本、图片和表格会生成不同类型的 `file_chunk`，写入关系库并同步到 Milvus。
+`/file/parse` 将原始文件转换为 HTML 和 Markdown；`/file/sync` 提取文档 Wiki，并将包含主题、时间、地点、人物、事务、关键词六要素的内容写入 `file.wiki` 字段。同时，文本、图片和表格会生成不同类型的 `file_chunk`，写入关系库并同步到 Milvus。
+
+`POST /file/sync` 的 `type_` 字段可指定提取内容类型，支持字符串或字符串数组。省略、传 `null` 或空值时提取全部类型：`file.wiki`、`file.text`、`file.image`、`file.table`。例如只提取文本和表格：
+
+```json
+{
+  "data": {"file_id": 1001},
+  "type_": ["file.text", "file.table"]
+}
+```
+
+同步任务的 `data.type_` 使用相同规则；未指定时提取全部类型。`image_llm` 用于选择同步内容提取所用的 LLM 模型名称。
 
 Wiki 也会同步到 Milvus，记录类型为 `file.wiki`，每个文件的 Wiki 记录绑定该文件的 `file_id`；同名 Wiki 在不同文件中分别保留。文件重新同步时，先清理该文件旧的 Wiki 向量，再写入最新 Wiki。
 
@@ -211,5 +229,6 @@ run.py        主服务入口
 - 向量参数直接使用 Milvus collection 名称，不进行别名映射。
 - 知识库检索类型通过 `types` 指定；留空时不添加类型过滤。
 - 文件同步时主题由指定的 LLM 提取；使用 Ali 模型时，将 `/file/sync` 的 `image_llm` 设置为对应的 Ali 模型名称。
+- `/file/sync` 的 `type_` 可限制提取类型；留空时处理 Wiki、文本、图片和表格全部类型。
 - 任务接口依赖 Redis；任务执行状态和日志可通过 `/task`、`/task/log` 查询。
 - 不要将真实配置、模型密钥和生产数据库凭据复制到公开环境。

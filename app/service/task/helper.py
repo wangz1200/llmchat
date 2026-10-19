@@ -237,6 +237,7 @@ class SyncFileTask:
             vector=str(data.get("vector", "default")),
             llm=llm,
             vlm=vlm,
+            type_=data.get("type_"),
         )
         self._log(
             task_id=task_id,
