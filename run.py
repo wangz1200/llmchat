@@ -99,6 +99,9 @@ async def lifespan(app: FastAPI):
     """
     print("[startup] init state from config ...", flush=True)
     state.init_from_config(config=CONFIG)
+    shared.auth.configure(
+        secret_key=state.config.server.token_key,
+    )
     print("[startup] init vector collections ...", flush=True)
     collections = init_vector(state=state)
     for name, created in collections.items():
@@ -109,9 +112,6 @@ async def lifespan(app: FastAPI):
         state=state,
     )
     app.state.state = state
-    shared.auth.configure(
-        secret_key=state.config.server.token_key,
-    )
     print("[startup] init services ...", flush=True)
     for s in (
         auth_service,

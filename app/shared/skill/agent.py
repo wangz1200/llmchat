@@ -47,9 +47,11 @@ class SkillAgent:
             self,
             skill: Skill,
             llm: shared.model.LLM,
+            family: str = "qwen",
     ):
         self.skill = skill
         self.llm = llm
+        self.family = str(family or "qwen").strip().lower()
         self.tools = None
         self._tools_lock = asyncio.Lock()
 
@@ -96,7 +98,10 @@ class SkillAgent:
             max_tokens: int = 0,
             thinking: bool = True,
     ):
-        model = self.llm.to_langchain(
+        to_model = getattr(self.llm, f"to_{self.family}", None)
+        if not callable(to_model):
+            raise ValueError(f"模型 family 不支持: {self.family}")
+        model = to_model(
             max_tokens=max_tokens,
             thinking=thinking,
         )

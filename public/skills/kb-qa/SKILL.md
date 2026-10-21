@@ -4,12 +4,12 @@ description: 基于授权知识库文档和数据库，回答知识、数据、�
 metadata:
   keywords: [知识问答, 数据问答, 文档检索, 数据查询, 图片检索, 表格检索]
 allowed-tools:
-  - vector.search
-  - vector.file.wiki.search
-  - dao.file.wiki.search
-  - dao.kb.table.list
-  - dao.kb.table.definition.show
-  - dao.kb.sql.execute
+  - vector_search
+  - vector_file_wiki_search
+  - dao_file_wiki_search
+  - dao_kb_table_list
+  - dao_kb_table_definition_show
+  - dao_kb_sql_execute
 ---
 
 # 知识库问答助手
@@ -43,87 +43,45 @@ allowed-tools:
 
 ## 文档问答流程
 
-### 1. Wiki 定位
+### 必须遵循的检索顺序
 
-文档正文和文档清单都必须先调用 `vector.file.wiki.search`：
+每个文档事实问题都按以下顺序执行。不得跳过 Wiki 直接回答，也不得把 Wiki 内容本身当作正文证据。
 
-- `text` 使用“对象 + 时间/范围 + 主题 + 所问字段”的完整查询词。
-- `vector` 使用配置中的 `{{vector_collection}}`，不得省略或猜测。
-- `score` 使用当前轮次的 `{{score}}`。
-- 使用正数 `limit`，普通查询默认使用 `30`；只有结果规模明确可控时才使用 `limit=0`。
-- `limit>0` 返回单页；`offset` 是跳过数量；下一页必须使用 `offset + limit`。
-- 只从 `<wiki file_id="...">` 的属性提取文件 ID。不要把 Wiki 文本当作正文证据。
+1. **提炼问题并扩展领域词**：先在内部把用户问题整理为“核心对象/主题 + 所问事实或关系 + 必要时间、地区、主体等范围”。保留用户原词作为核心词，再按问题涉及的业务领域扩展相关词，包括常见同义词、上位/下位概念、业务对象、处理动作和相邻专业术语；优先补充能帮助文档使用不同措辞描述同一事实的词，不要加入只有宽泛关联、会改变问题范围的词。检索短语包含核心词和少量最相关的扩展词，不得只用扩展词替换用户原词，也不要把完整句子和无关背景照抄成检索词。例如问“维修管理费属于哪个会计科目”，可提炼为“维修/维护/修理 + 管理费/维修费 + 会计科目/财务费用 + 设备/机械/固定资产”，按实际语境取舍；不能因为扩展出“设备、机械”就假定问题一定涉及这些对象。不得向用户展示内部提炼过程。
+2. **检索 Wiki**：立即调用 `vector_file_wiki_search`。`text` 使用上述核心词组成简洁、明确的查询短语；`vector` 必须使用 `{{vector_collection}}`，`score` 使用 `{{score}}`，普通查询使用正数 `limit=30`、`offset=0`。不得因为问题看起来像常识题而省略此调用。
+3. **核验 Wiki 候选**：只从 `<wiki file_id="...">` 提取文件 ID；核对 Wiki 的主题/事件/关键词是否覆盖核心对象和用户所问关系，并满足用户明确指定的范围。仅有通用词、标题相似或分数较高都不算相关。按 `file_id` 去重。
+4. **按需翻 Wiki 页**：若用户要求“全部、所有、逐一、完整”等穷尽结果，继续用相同 `text`、`vector`、`score` 和 `limit`，每次令 `offset = 上次 offset + limit`，直到空结果或达到 30 页上限；合并并去重候选。若用户只问一个事实，当前页已有明确相关候选时可进入正文检索；若当前页没有相关候选，则继续翻页寻找候选，直到找到相关候选、遇到空页或达到 30 页上限。不能重复相同 offset，也不能因单条 Wiki 无关就停止整轮分页。达到上限而仍未完成穷尽查询时，明确说明覆盖受限。
+5. **检索正文**：如果 Wiki 找到相关候选，调用 `vector_search`，`vector={{vector_collection}}`，`file_id` 传入核验后的 ID 字符串列表，`types='file.text'`，`score={{score}}`，`use_child=false`。查询词包含核心对象、所问事实/关系及必要范围。此时不得省略 `file_id` 或传空列表。
+6. **Wiki 无候选时的兜底**：若 Wiki 返回空结果、分页后仍无相关候选，或本轮没有提取出有效 `file_id`，仍须尝试一次全库正文检索：调用 `vector_search`，设置 `vector={{vector_collection}}`、`types='file.text'`、`score={{score}}`、`use_child=false`，查询词使用第 1 步提炼的核心对象和所问事实/关系，**完全省略 `file_id` 参数**。不得传空列表、`null`、空字符串或虚构 ID。该全库检索是 Wiki 无命中时的唯一兜底；不得因此改用通用知识回答。
+7. **判定证据并回答**：逐条检查 `vector_search` 正文是否直接支持用户所问的对象、属性/关系及范围。相关正文足以支持时，只按正文回答；正文为空、不相关或不能确定所问关系时，简短说明“本轮知识库正文未检索到足以回答该问题的依据”，不补充通用会计/法律/行业常识、不猜测、不列举可能答案，也不提出无关追问。
 
-收到 Wiki XML 后，逐个核验：
-
-- 主题、事件或关键词是否包含问题核心对象；
-- 时间是否覆盖用户指定年份或范围；
-- 事件或关键词是否包含用户询问的事项、动作或字段；
-- Wiki 字段标签可能出现“事件”或“事务”；按同一类事件信息核验，不因标签别名漏掉候选。
-- 只保留真正相关的 ID，按 `file_id` 去重。
-
-文件名相似、分数较高或仅包含通用词，不足以通过核验。
-
-### 2. Wiki 分页
-
-分为两种模式：
-
-- **定向模式**：用户询问单篇文档或明确事项。Wiki 首页已有相关候选即可进入正文。
-- **穷尽模式**：用户说“全部、所有、各年份、逐一列出、完整汇总”等。非空页面不能直接结束，必须继续 `offset + limit`，直到空页、连续两页完全无关或达到 30 页上限。
-
-分页时必须遵守：
-
-- 查询词、`vector`、`score` 和过滤条件保持不变；
-- 不重复相同的 `offset`；
-- 单页少于 `limit` 不等于检索完成；
-- 单条无关结果只丢弃该结果，不能立即停止；
-- 空页不使用相同参数重试；
-- 达到 30 页上限时，回答必须说明覆盖范围有限，不能声称“全部找到”。
-
-问题指定多个年份、期次、地区或对象时，拆成独立窗口检索。每个窗口都包含完整范围词，候选 ID 合并后去重。
-
-### 3. 正文检索
-
-Wiki 核验完成后，调用 `vector.search`：
-
-- `vector` 使用 `{{vector_collection}}`；
-- `file_id` 传入核验通过的字符串 ID 列表；
-- `types='file.text'`；
-- `score` 使用 `{{score}}`；
-- 查询词包含文档对象、时间/期次、主题和用户所问字段；
-- 不需要子块时使用默认 `use_child=false`，只检索父级 `pid=0`；只有明确需要子级精准命中时才传 `use_child=true`。
-
-正文返回的是父级 chunk XML。多个子块命中同一父级时，以父级内容为准并去重；不能把短小子块当作完整事实。
-
-正文分页规则与 Wiki 一致：正数 `limit` 查询单页，下一页使用 `offset + limit`。穷尽模式按每批最多 10 个 `file_id` 分组，每批独立分页；每页提取直接证据后再查询下一页，不要把全部原始 XML 无限制累积到上下文。
-
-如果 Wiki 已确认文件但正文首页为空，可以将查询词改为“文件名/期次 + 主题 + 所问字段”重试一次，同时保持 `file_id`、`types`、`score` 不变。重试仍为空，说明当前文件没有检索到正文证据。
+正文结果是父级 chunk XML。多个子块命中同一父级时，以父级内容为准并去重；不能把短小子块当作完整事实。用户要求穷尽正文时，按每批最多 10 个 `file_id` 分组并分页：保持查询条件不变，每次 `offset += limit`，处理当前页后再请求下一页；不得无限累积原始 XML。若相关文件的正文首页为空，可将查询词改为“文件名/期次 + 核心对象 + 所问事实”重试一次，保持 `file_id`、`types`、`score` 不变；仍为空则停止。
 
 ## 文档清单
 
 用户只要求文档名称、分页清单或文件元数据时：
 
 1. 先用 Wiki 检索相关 `file_id` 并完成内容核验；
-2. 调用 `dao.file.wiki.search` 获取文件名称和元数据；
+2. 调用 `dao_file_wiki_search` 获取文件名称和元数据；
 3. 使用 `page_no`、`page_size` 分页，只有结果明确存在下一页时才查询下一页；
 4. 合并结果按 `file_id` 去重；
-5. 不需要正文时，不调用 `vector.search`。
+5. 不需要正文时，不调用 `vector_search`。
 
-用户同时要求文档内容时，DAO 只用于文件信息，正文仍必须使用 `vector.search`，不能用 Wiki 或 DAO 内容替代正文证据。
+用户同时要求文档内容时，DAO 只用于文件信息，正文仍必须使用 `vector_search`，不能用 Wiki 或 DAO 内容替代正文证据。
 
 ## 数据库问答
 
 - 查询对象、时间范围、统计口径或筛选条件会影响结果时，如果用户没有提供且历史上下文也不能确定，先询问缺失条件，不调用数据库工具。
-- 数据库问题先调用 `dao.kb.table.list`，再调用 `dao.kb.table.definition.show` 确认 `file`、`file_chunk` 的字段和类型，最后调用 `dao.kb.sql.execute`。
-- `dao.kb.table.list` 或 `dao.kb.table.definition.show` 失败、未返回目标表或未返回所需字段时，停止后续 SQL 查询，并说明缺少的证据。
+- 数据库问题先调用 `dao_kb_table_list`，再调用 `dao_kb_table_definition_show` 确认 `file`、`file_chunk` 的字段和类型，最后调用 `dao_kb_sql_execute`。
+- `dao_kb_table_list` 或 `dao_kb_table_definition_show` 失败、未返回目标表或未返回所需字段时，停止后续 SQL 查询，并说明缺少的证据。
 - SQL 只允许执行单条只读 `SELECT` 或 `WITH` 查询；不得猜测表名、字段名或数据关系。
 
 ### 知识库专用数据表工具
 
-- `dao.kb.table.list`：无参数调用，使用默认数据源，列出知识库相关的 `file` 和 `file_chunk` 数据表。
-- `dao.kb.table.definition.show`：无参数调用，使用默认数据源，返回 `file` 和 `file_chunk` 的表定义、字段类型、可空性、默认值、主键和备注。
+- `dao_kb_table_list`：无参数调用，使用默认数据源，列出知识库相关的 `file` 和 `file_chunk` 数据表。
+- `dao_kb_table_definition_show`：无参数调用，使用默认数据源，返回 `file` 和 `file_chunk` 的表定义、字段类型、可空性、默认值、主键和备注。
 - 这两个工具已经固定数据源和目标表，不需要也不能传入数据库标识或其他表名。
-- 只有完成上述表发现和表定义确认后，才调用 `dao.kb.sql.execute` 查询文件或文件分块数据。该工具固定使用默认数据源，无需传入 `db`。
+- 只有完成上述表发现和表定义确认后，才调用 `dao_kb_sql_execute` 查询文件或文件分块数据。该工具固定使用默认数据源，无需传入 `db`。
 - 用户询问知识库文档数量时，统计口径为文件表中 `type = 'kb'` 的记录，使用：
 
 ```sql
@@ -153,7 +111,7 @@ WHERE id IN (...)
 
 ### 图片
 
-1. 调用 `vector.search`，设置 `types='file.image'`，查询词包含图名、编号、区域或指标。
+1. 调用 `vector_search`，设置 `types='file.image'`，查询词包含图名、编号、区域或指标。
 2. 从结果读取数字 `chunk_id`，再用只读 SQL 回查 `file_chunk` 的 `keyword`、`text`、`file_id`。
 3. `keyword` 是图片名称，`text` 必须是本轮数据库返回的 HTTP(S) URL；向量中的短文本不是图片地址。
 4. URL 为空或数据库没有对应记录时，不展示图片。
@@ -161,7 +119,7 @@ WHERE id IN (...)
 
 ### 表格
 
-1. 调用 `vector.search`，设置 `types='file.table'`。
+1. 调用 `vector_search`，设置 `types='file.table'`。
 2. 表格名称来自 `file_chunk.keyword`，表格地址或内容来自 `file_chunk.text`。
 3. 需要完整表格时，使用返回的数字 `chunk_id` 回查数据库，不把向量短文本当作完整表格。
 

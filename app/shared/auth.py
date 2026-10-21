@@ -12,13 +12,13 @@ __all__ = (
 class Auth:
 
     SECRET_KEY = "llmchat"
-    ALGORITHM = "HS256"
+    ALGORITHM = "HS384"
     TIMEDELTA = datetime.timedelta(hours=24)
 
     def __init__(
             self,
             secret_key: str = "llmchat",
-            algorithm: str = "HS256",
+            algorithm: str = "HS384",
     ):
         super().__init__()
         self.secret_key = secret_key or self.SECRET_KEY
@@ -57,7 +57,11 @@ class Auth:
     ):
         ret = (
             None if ts is None
-            else jwt.decode(ts, self.secret_key, algorithms=[self.algorithm])
+            else jwt.decode(
+                ts,
+                self.secret_key,
+                algorithms=[self.algorithm],
+            )
         )
         return ret
 
@@ -69,8 +73,12 @@ class Auth:
             ts = req.headers.get("authorization", None)
             if not ts:
                 ts = req.query_params.get("token", "")
-            t = self.parse(ts.split(" ")[-1])
-            req.session.update(t)
+            claims = self.parse(ts.split(" ")[-1])
+            if "user_id" not in claims and claims.get("id"):
+                claims["user_id"] = claims["id"]
+            if "user" not in claims and claims.get("username"):
+                claims["user"] = claims["username"]
+            req.session.update(claims)
         except Exception:
             raise fa.HTTPException(
                 status_code=fa.status.HTTP_401_UNAUTHORIZED,

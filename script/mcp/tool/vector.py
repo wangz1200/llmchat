@@ -9,7 +9,7 @@ from .base import *
 
 class SearchVectorTool(Tool):
 
-    name = "vector.search"
+    name = "vector_search"
     description = "在向量数据库中检索信息。"
     registered = True
     window_size = 100
@@ -441,7 +441,7 @@ class SearchVectorTool(Tool):
                 if parsed_id not in file_ids:
                     file_ids.append(parsed_id)
             if not file_ids:
-                raise ValueError("file_id 列表不能为空")
+                return ""
             filters.append(f"file_id in [{','.join(map(str, file_ids))}]")
         if not use_child:
             filters.append("pid == 0")
@@ -505,7 +505,7 @@ class SearchVectorTool(Tool):
 
 class SearchFileWiki(Tool):
 
-    name = "vector.file.wiki.search"
+    name = "vector_file_wiki_search"
     description = "在 file.wiki 向量中检索相关 Wiki，返回带 file_id 的 XML。"
     registered = True
     window_size = 100

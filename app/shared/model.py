@@ -8,6 +8,7 @@ import httpx
 from langchain_openai import ChatOpenAI
 import openai
 import requests
+from langchain_deepseek import ChatDeepSeek
 from langchain_qwq import ChatQwen
 
 from .util import util
@@ -493,6 +494,28 @@ class LLM(Model):
             http_client=httpx.Client(verify=False) if self.url.startswith("https") else None,
         )
         return llm
+
+    def to_deepseek(
+        self,
+        temperature: float = 0,
+        max_tokens: int = 0,
+        thinking: bool = True,
+    ):
+        """Create a LangChain model for DeepSeek's OpenAI-compatible API."""
+        return ChatDeepSeek(
+            base_url=self.url,
+            api_key=self.key,
+            model=self.model,
+            temperature=temperature or self.temperature,
+            timeout=None,
+            max_tokens=max_tokens or self.max_tokens,
+            extra_body={
+                "thinking": {
+                    "type": "enabled" if thinking else "disabled",
+                },
+            },
+            http_client=httpx.Client(verify=False) if self.url.startswith("https") else None,
+        )
 
 
 class VLM(LLM):

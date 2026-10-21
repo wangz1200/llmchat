@@ -7,7 +7,7 @@ from .base import *
 
 class ExecuteCypherTool(Tool):
 
-    name = "graph.cypher.execute"
+    name = "graph_cypher_execute"
     description = "执行 Cypher 语句"
     registered = False
 

@@ -8,7 +8,7 @@ from .base import *
 
 class ReadFileTool(Tool):
 
-    name = "io.read"
+    name = "io_read"
     description = "读取文件"
     registered = True
 
@@ -38,7 +38,7 @@ class ReadFileTool(Tool):
 
 class WriteFileTool(Tool):
 
-    name = "io.write"
+    name = "io_write"
     description = "写入文件"
     registered = True
 

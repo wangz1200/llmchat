@@ -1,5 +1,9 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { marked } from 'marked'
+import DOMPurify from 'dompurify'
+
+marked.setOptions({ gfm: true, breaks: true })
 
 const API_BASE = 'http://192.168.255.4:20000'
 const MODEL = 'qwen3_5-122b-a10b-ali'
@@ -48,6 +52,10 @@ function addActivity(item) {
   else activities.value.push(activity)
 }
 
+function renderMarkdown(content) {
+  return DOMPurify.sanitize(marked.parse(content || '', { async: false }))
+}
+
 function handleEvent(item, assistantMessage) {
   if (!item || typeof item !== 'object') return
   if (item.role === 'assistant' && item.thinking !== true && item.content) {
@@ -64,35 +72,46 @@ function handleEvent(item, assistantMessage) {
 
 async function readSse(response, assistantMessage) {
   if (!response.body) throw new Error('服务未返回可读取的 SSE 流')
+  if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+    throw new Error(`服务返回的不是 SSE（${response.headers.get('content-type') || '未知内容类型'}）`)
+  }
   const reader = response.body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
+  let finished = false
 
   const consume = (block) => {
-    const data = block
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trimStart())
-      .join('\n')
-    if (!data || data === '[DONE]') return false
-    try {
-      const item = JSON.parse(data)
-      handleEvent(item, assistantMessage)
-      return item.role === 'assistant' && item.status === 'finished'
-    } catch {
-      return false
+    const data = []
+    for (const line of block.split(/\r\n|\n|\r/)) {
+      if (!line || line.startsWith(':')) continue
+      const separator = line.indexOf(':')
+      const field = separator < 0 ? line : line.slice(0, separator)
+      if (field === 'data') data.push(separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, ''))
     }
+    if (!data.length) return
+    const payload = data.join('\n')
+    if (payload === '[DONE]') {
+      finished = true
+      return
+    }
+    const item = JSON.parse(payload)
+    handleEvent(item, assistantMessage)
+    if (item.role === 'assistant' && item.status === 'finished') finished = true
   }
 
-  while (true) {
+  while (!finished) {
     const { value, done } = await reader.read()
     buffer += decoder.decode(value || new Uint8Array(), { stream: !done })
-    const blocks = buffer.split(/\r?\n\r?\n/)
+    const blocks = buffer.split(/\r\n\r\n|\n\n|\r\r/)
     buffer = blocks.pop() || ''
-    if (blocks.some(consume)) break
-    if (done) break
+    for (const block of blocks) consume(block)
+    if (done) {
+      if (buffer.trim()) consume(buffer)
+      break
+    }
   }
-  if (buffer.trim()) consume(buffer)
+  if (finished) await reader.cancel()
+  else throw new Error('SSE 连接提前结束，未收到回答完成事件。请检查后端日志或网络连接。')
 }
 
 async function sendMessage() {
@@ -102,8 +121,9 @@ async function sendMessage() {
   const content = question.value.trim()
   question.value = ''
   messages.value.push({ role: 'user', content })
-  const assistantMessage = { role: 'assistant', content: '', thinking: '', references: [] }
-  messages.value.push(assistantMessage)
+  messages.value.push({ role: 'assistant', content: '', thinking: '', references: [] })
+  // Use Vue's reactive proxy so every SSE chunk immediately updates the view.
+  const assistantMessage = messages.value[messages.value.length - 1]
   isStreaming.value = true
   scrollToBottom()
 
@@ -230,8 +250,9 @@ function newChat() {
             <div class="message-meta">{{ message.role === 'user' ? '你' : 'LLMChat' }}</div>
             <div class="bubble" :class="message.role">
               <div v-if="message.thinking" class="thinking">{{ message.thinking }}</div>
-              <div class="message-content">{{ message.content || (isStreaming && index === messages.length - 1 ? '正在整理检索结果…' : '') }}</div>
-              <details v-if="message.references.length" class="references">
+              <div v-if="message.role === 'assistant'" class="message-content markdown-content" v-html="renderMarkdown(message.content || (isStreaming && index === messages.length - 1 ? '正在整理检索结果…' : ''))"></div>
+              <div v-else class="message-content">{{ message.content }}</div>
+              <details v-if="message.references?.length" class="references">
                 <summary>本次回答引用 {{ message.references.length }} 组知识</summary>
                 <pre v-for="(reference, refIndex) in message.references" :key="refIndex">{{ reference }}</pre>
               </details>

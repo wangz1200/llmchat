@@ -321,13 +321,9 @@ class ExtractFileChunk:
             self,
             html: str,
             chunk_size: int = 2000,
-            split_size: int = 300,
-            overlap: int = 100,
     ) -> list[dict]:
-        if chunk_size <= 0 or split_size <= 0:
-            raise ValueError("size 和 split_size 必须大于 0")
-        if overlap < 0 or overlap >= split_size:
-            raise ValueError("overlap 必须大于等于 0 且小于 split_size")
+        if chunk_size <= 0:
+            raise ValueError("chunk_size 必须大于 0")
         result = []
         list_ = shared.file.parser.convert_html_to_markdown_list(
             html=html,
@@ -344,19 +340,7 @@ class ExtractFileChunk:
                 chunk = ""
         if chunk:
             chunks.append(chunk)
-        for chunk in chunks:
-            children = []
-            start = 0
-            while start < len(chunk):
-                end = min(start + split_size, len(chunk))
-                children.append(chunk[start:end])
-                if end == len(chunk):
-                    break
-                start = end - overlap
-            result.append({
-                "text": chunk,
-                "children": children,
-            })
+        result.extend({"text": chunk} for chunk in chunks)
         return result
 
     def _extract_images(
@@ -389,8 +373,6 @@ class ExtractFileChunk:
             type_: str | list[str] = FILE_CHUNK_TYPE,
             llm: str = "llm",
             chunk_size: int = 2000,
-            split_size: int = 300,
-            overlap: int = 100,
     ) -> dict[str, list[dict]]:
         html_path = Path(html_path)
         if not html_path.is_file():
@@ -408,8 +390,6 @@ class ExtractFileChunk:
                     result["text"] = self._extract_text(
                         html=html,
                         chunk_size=chunk_size,
-                        split_size=split_size,
-                        overlap=overlap,
                     )
                 case "file.image":
                     result["images"] = self._extract_images(
@@ -447,8 +427,6 @@ class SyncFile:
             file_ids: list[int],
             rebuild: bool,
             chunk_size: int,
-            split_size: int,
-            overlap: int,
             llm: str,
             vlm: str,
             type_: str | list[str] | None = None,
@@ -483,8 +461,6 @@ class SyncFile:
                 type_=type_ or list(FILE_CHUNK_TYPE),
                 llm=llm,
                 chunk_size=chunk_size,
-                split_size=split_size,
-                overlap=overlap,
             )
             wiki = str(extracted.get("wiki") or "").strip()
             wiki_updates.append({
@@ -506,16 +482,6 @@ class SyncFile:
                     "created_by": user_id,
                     "created_at": created_at,
                 })
-                file_chunks.extend({
-                    "id": shared.sid.new(),
-                    "pid": pid,
-                    "type": FILE_TEXT_TYPE,
-                    "file_id": file_id,
-                    "keyword": "",
-                    "text": child,
-                    "created_by": user_id,
-                    "created_at": created_at,
-                } for child in item.get("children", []))
             file_chunks.extend({
                 "id": shared.sid.new(),
                 "pid": 0,
@@ -646,20 +612,14 @@ class SyncFile:
             file_id: str | int | list[str | int],
             rebuild: bool = False,
             chunk_size: int = 3000,
-            split_size: int = 300,
-            overlap: int = 30,
             vector: str = "default",
             graph: str = "default",
             llm: str = "llm",
             vlm: str = "vlm",
             type_: str | list[str] | None = None,
     ) -> dict:
-        if chunk_size <= 0 or split_size <= 0:
-            raise ValueError("chunk_size 和 split_size 必须大于 0")
-        if split_size > chunk_size:
-            raise ValueError("split_size 不能大于 chunk_size")
-        if overlap < 0 or overlap >= split_size:
-            raise ValueError("overlap 必须大于等于 0 且小于 split_size")
+        if chunk_size <= 0:
+            raise ValueError("chunk_size 必须大于 0")
         file_ids = []
         for value in shared.util.list_(file_id):
             try:
@@ -674,8 +634,6 @@ class SyncFile:
             file_ids=file_ids,
             rebuild=rebuild,
             chunk_size=chunk_size,
-            split_size=split_size,
-            overlap=overlap,
             llm=llm,
             vlm=vlm,
             type_=type_,

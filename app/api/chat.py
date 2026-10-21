@@ -86,7 +86,7 @@ async def delete_session_req(
     result = Result()
     try:
         id_ = _user_id(r)
-        chat_service.delete_chat_session_from_dao(
+        chat_service.store.delete_chat_session_from_dao(
             session_id=session_id,
             user_id=id_,
         )
@@ -115,7 +115,7 @@ async def get_chat_session_list_req(
     result = Result()
     try:
         user_id = _user_id(r)
-        total, list_ = chat_service.query_chat_session_list_from_dao(
+        total, list_ = chat_service.store.query_chat_session_list_from_dao(
             user_id=user_id,
             page_no=page_no,
             page_size=page_size,
@@ -138,7 +138,7 @@ async def get_chat_log_req(
     res = Result()
     try:
         user_id = _user_id(r)
-        list_ = chat_service.query_chat_log_from_dao(
+        list_ = chat_service.store.query_chat_log_from_dao(
             log_id=log_id,
             session_id=session_id,
             user_id=user_id,
@@ -160,7 +160,7 @@ async def get_chat_log_list_req(
         user_id = _user_id(r)
         if not user_id:
             raise Exception("用户ID不能为空")
-        total, list_ = chat_service.query_chat_log_list_from_dao(
+        total, list_ = chat_service.store.query_chat_log_list_from_dao(
             session_id=session_id,
             user_id=_user_id(r),
             page_no=1,

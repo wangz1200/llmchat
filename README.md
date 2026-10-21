@@ -156,36 +156,36 @@ public/skills/{skill_name}/
 
 MCP 提供通用数据库工具：
 
-- `dao.table.list`
-- `dao.table.definition.show`
-- `dao.sql.execute`
+- `dao_table_list`
+- `dao_table_definition_show`
+- `dao_sql_execute`
 
 知识库问答还提供固定使用默认数据源的专用工具：
 
-- `dao.kb.table.list`：只列出 `file` 和 `file_chunk`
-- `dao.kb.table.definition.show`：只展示 `file` 和 `file_chunk` 的表定义
-- `dao.kb.sql.execute`：只接收 SQL，固定使用 `db="default"`
+- `dao_kb_table_list`：只列出 `file` 和 `file_chunk`
+- `dao_kb_table_definition_show`：只展示 `file` 和 `file_chunk` 的表定义
+- `dao_kb_sql_execute`：只接收 SQL，固定使用 `db="default"`
 
 其他可组合工具包括：
 
-- `io.read`
-- `io.write`
-- `vector.search`
-- `vector.file.wiki.search`
-- `dao.file.wiki.search`
-- `task.log.add`
+- `io_read`
+- `io_write`
+- `vector_search`
+- `vector_file_wiki_search`
+- `dao_file_wiki_search`
+- `task_log_add`
 
 `ChatService` 根据启用模式筛选 MCP 工具：KB 模式使用向量、Wiki 和知识库专用表工具；DB 模式使用通用数据库工具；同时启用时使用两组工具的并集。具体业务流程由 Chat、Skill 或 Task 编排，不在 MCP 中实现完整业务模型。
 
-MCP 通过 `forward_auth: true` 透传当前请求的 `Authorization` 头。`task.log.add` 从 MCP 请求上下文读取该 Token，并调用主服务的 `/task/log` 接口；Token 不作为模型可见的工具参数。
+MCP 通过 `forward_auth: true` 透传当前请求的 `Authorization` 头。`task_log_add` 从 MCP 请求上下文读取该 Token，并调用主服务的 `/task/log` 接口；Token 不作为模型可见的工具参数。
 
 ### 知识库检索流程
 
-启用 `kb` 后，`kb-qa` Skill 让模型通过 `vector.file.wiki.search` 定位文档，再通过 `vector.search` 检索正文。涉及知识库表数据时，先调用 `dao.kb.table.list` 和 `dao.kb.table.definition.show`，再调用 `dao.kb.sql.execute`。
+启用 `kb` 后，`kb-qa` Skill 让模型通过 `vector_file_wiki_search` 定位文档，再通过 `vector_search` 检索正文。涉及知识库表数据时，先调用 `dao_kb_table_list` 和 `dao_kb_table_definition_show`，再调用 `dao_kb_sql_execute`。
 
-启用 `db` 后，`db-qa` Skill 让模型依次调用 `dao.table.list`、`dao.table.definition.show` 和 `dao.sql.execute`。`db` 可以与 `kb` 同时启用。
+启用 `db` 后，`db-qa` Skill 让模型依次调用 `dao_table_list`、`dao_table_definition_show` 和 `dao_sql_execute`。`db` 可以与 `kb` 同时启用。
 
-`vector.search` 工具参数包括：
+`vector_search` 工具参数包括：
 
 - `vector`：配置中已存在的 Milvus collection 名称。
 - `score`：Milvus 相似度检索阈值。

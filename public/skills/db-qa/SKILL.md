@@ -4,9 +4,9 @@ description: 仅基于授权关系数据库回答结构化数据问题，发现�
 metadata:
   keywords: [数据问答, 数据库查询, SQL 查询, 数据统计, 结构化数据]
 allowed-tools:
-  - dao.table.list
-  - dao.table.definition.show
-  - dao.sql.execute
+  - dao_table_list
+  - dao_table_definition_show
+  - dao_sql_execute
 ---
 
 # 数据库问答助手
@@ -23,9 +23,9 @@ allowed-tools:
 ## 查询流程
 
 1. **确定问题口径**：识别查询对象、指标、筛选条件、时间范围、分组维度、排序方式、明细或汇总粒度。保留用户提供的名称、编号、单位和边界。
-2. **发现数据表**：调用 `dao.table.list` 获取当前数据库和 Schema 中的真实表名及备注。数据库参数使用当前工具上下文提供的标识，不猜测或编造。
-3. **核验结构**：对候选表调用 `dao.table.definition.show`，确认真实字段名、类型、可空性、主键和表备注。没有通过定义结果确认的表名、字段名和关联关系，不得写入 SQL。
-4. **执行只读查询**：调用 `dao.sql.execute` 执行单条 `SELECT` 或 `WITH` 查询。查询必须限定到用户要求的对象和范围，并只选择回答所需字段；禁止 INSERT、UPDATE、DELETE、DDL、管理语句和多条 SQL。
+2. **发现数据表**：调用 `dao_table_list` 获取当前数据库和 Schema 中的真实表名及备注。数据库参数使用当前工具上下文提供的标识，不猜测或编造。
+3. **核验结构**：对候选表调用 `dao_table_definition_show`，确认真实字段名、类型、可空性、主键和表备注。没有通过定义结果确认的表名、字段名和关联关系，不得写入 SQL。
+4. **执行只读查询**：调用 `dao_sql_execute` 执行单条 `SELECT` 或 `WITH` 查询。查询必须限定到用户要求的对象和范围，并只选择回答所需字段；禁止 INSERT、UPDATE、DELETE、DDL、管理语句和多条 SQL。
 5. **核对结果**：检查返回行数、空值、重复记录、时间覆盖、单位和聚合口径。连接多张表前确认关联键和粒度，避免一对多连接造成重复统计。
 6. **组织回答**：先给直接结论，再列出必要的查询结果、条件和限制。所有数字、名称、时间和状态都必须能追溯到本轮 SQL 结果。
 

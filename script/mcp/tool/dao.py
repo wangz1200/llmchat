@@ -25,7 +25,7 @@ def _resolve_db_source(
 
 class ListTablesTool(Tool):
 
-    name = "dao.table.list"
+    name = "dao_table_list"
     description = "列出数据库数据表及数据表说明备注。"
     registered = True
 
@@ -158,7 +158,7 @@ class ListTablesTool(Tool):
 
 class ShowTableDefinition(Tool):
 
-    name = "dao.table.definition.show"
+    name = "dao_table_definition_show"
     description = "展示数据表定义，包含数据表各类数据字段定义。"
     registered = True
 
@@ -408,7 +408,7 @@ class ShowTableDefinition(Tool):
 
 class ExecuteSqlTool(Tool):
 
-    name: str = "dao.sql.execute"
+    name: str = "dao_sql_execute"
     description = "执行只读 SQL 查询语句"
 
     def run(
@@ -470,7 +470,7 @@ class ExecuteSqlTool(Tool):
 
 class ListKbTableListTool(ListTablesTool):
 
-    name = "dao.kb.table.list"
+    name = "dao_kb_table_list"
     description = "列出知识库相关的 file 和 file_chunk 数据表。"
 
     def run(
@@ -484,7 +484,7 @@ class ListKbTableListTool(ListTablesTool):
 
 class ShowKbTableDefinationTool(ShowTableDefinition):
 
-    name = "dao.kb.table.definition.show"
+    name = "dao_kb_table_definition_show"
     description = "展示知识库 file 和 file_chunk 数据表定义。"
 
     def run(
@@ -499,7 +499,7 @@ class ShowKbTableDefinationTool(ShowTableDefinition):
 
 class ExecuteKbDaoSqlTool(ExecuteSqlTool):
 
-    name = "dao.kb.sql.execute"
+    name = "dao_kb_sql_execute"
     description = "在知识库默认数据源中执行只读 SQL 查询语句。"
 
     def run(
@@ -514,7 +514,7 @@ class ExecuteKbDaoSqlTool(ExecuteSqlTool):
 
 class SearchFileWiki(Tool):
 
-    name = "dao.file.wiki.search"
+    name = "dao_file_wiki_search"
     description = "按一个或多个 Wiki 模糊查询文件表，返回相关文档信息。"
     registered = True
 
@@ -522,7 +522,7 @@ class SearchFileWiki(Tool):
             self,
             wikis: Annotated[
                 str | list[str],
-                Field(description="从 vector.file.wiki.search 返回的候选 Wiki"),
+                Field(description="从 vector_file_wiki_search 返回的候选 Wiki"),
             ],
             page_no: Annotated[
                 int,

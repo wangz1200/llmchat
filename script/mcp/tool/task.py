@@ -10,7 +10,7 @@ from script.mcp.auth import get_authorization
 
 class AddTaskLogTool(Tool):
 
-    name = "task.log.add"
+    name = "task_log_add"
     description = "向指定任务添加一条进度日志。"
     registered = True
 

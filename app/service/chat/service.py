@@ -21,17 +21,17 @@ class ChatService:
 
     MCP_TOOLS = {
         "kb": {
-            "vector.search",
-            "vector.file.wiki.search",
-            "dao.file.wiki.search",
-            "dao.kb.table.list",
-            "dao.kb.table.definition.show",
-            "dao.kb.sql.execute",
+            "vector_search",
+            "vector_file_wiki_search",
+            "dao_file_wiki_search",
+            "dao_kb_table_list",
+            "dao_kb_table_definition_show",
+            "dao_kb_sql_execute",
         },
         "db": {
-            "dao.table.list",
-            "dao.table.definition.show",
-            "dao.sql.execute",
+            "dao_table_list",
+            "dao_table_definition_show",
+            "dao_sql_execute",
         },
     }
 
@@ -218,7 +218,7 @@ class ChatService:
         )
         if skill:
             system_prompt += f"\n\n{skill.prompt}"
-        return create_agent(
+        agent = create_agent(
             model=to_model(
                 max_tokens=max_tokens,
                 thinking=thinking,
@@ -226,6 +226,7 @@ class ChatService:
             tools=tools,
             system_prompt=system_prompt,
         )
+        return agent
 
     async def chat(
             self,
@@ -313,7 +314,7 @@ class ChatService:
                             },
                         )
                         order += 1
-                        if tool_name == "vector.search" and tool_text:
+                        if tool_name == "vector_search" and tool_text:
                             yield self.build_message(
                                 {
                                     "id": message_id,
@@ -383,7 +384,10 @@ class ChatService:
                                 {
                                     "id": message_id,
                                     "role": "tool",
-                                    "content": f"正在调用工具[{tool_name}]...",
+                                    "content": (
+                                        "正在调用工具["
+                                        f"{tool_name}]..."
+                                    ),
                                 },
                                 status="running",
                                 name=tool_name,

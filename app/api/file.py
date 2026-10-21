@@ -74,7 +74,6 @@ class FileSyncReq(BaseModel):
 
     data: FileSyncItem | list[FileSyncItem]
     chunk_size: int = 3000
-    split_size: int = 300
     vector: str = "default"
     image_llm: str = "llm"
     type_: str | list[str] | None = None
@@ -94,8 +93,6 @@ class FileChunkSyncReq(BaseModel):
 
     file_id: str | int
     chunk_size: int = 3000
-    split_size: int = 300
-    ratio: float = 0.1
     vlm: str = "vlm"
     collection: str = "default"
 
@@ -287,7 +284,6 @@ async def sync_file_req(
             file_id=file_ids,
             rebuild=req.rebuild,
             chunk_size=req.chunk_size,
-            split_size=req.split_size,
             vector=req.vector,
             llm=req.image_llm,
             type_=req.type_,

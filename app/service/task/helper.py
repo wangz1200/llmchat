@@ -232,8 +232,6 @@ class SyncFileTask:
             file_id=file_id,
             rebuild=bool(data.get("rebuild", True)),
             chunk_size=int(data.get("chunk_size", 3000)),
-            split_size=int(data.get("split_size", 300)),
-            overlap=int(data.get("overlap", 30)),
             vector=str(data.get("vector", "default")),
             llm=llm,
             vlm=vlm,

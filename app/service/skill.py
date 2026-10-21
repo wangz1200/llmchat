@@ -52,11 +52,14 @@ class GetSkillAgent:
         llm: shared.model.LLM | None = self.state.lm.get(model)
         if llm is None:
             raise KeyError(f"模型不存在: {model}")
+        model_config = self.state.config.lm.get(model)
+        family = str(getattr(model_config, "family", "qwen") or "qwen").strip().lower()
         key = (skill_.name, model)
         if key not in self.agents:
             self.agents[key] = SkillAgent(
                 skill=skill_,
                 llm=llm,
+                family=family,
             )
         return self.agents[key]
 
