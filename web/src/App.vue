@@ -6,9 +6,10 @@ import DOMPurify from 'dompurify'
 marked.setOptions({ gfm: true, breaks: true })
 
 const API_BASE = 'http://192.168.255.4:20000'
-const MODEL = 'qwen3_5-122b-a10b-ali'
+const model = ref('qwen3_5-122b-a10b-ali')
+const score = ref(0.3)
 // 开发阶段使用 audit.dev 的 admin 测试 Token，也可以在页面顶部输入框中修改。
-const DEFAULT_TOKEN = 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxLCJ1c2VyIjoiYWRtaW4ifQ.WGuWcrwZ_cE6If1BmJGNFPAOxbnmfys42YVJNYC8OTY'
+const DEFAULT_TOKEN = 'Bearer eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxLCJ1c2VyIjoiYWRtaW4ifQ.hNjKioPBaIl1ypfslV6VIDHw8l-tuGmTIFCULGfi5-Lg4t3DjXnFJfc5EMzUiakl'
 
 const token = ref(DEFAULT_TOKEN)
 const question = ref('')
@@ -20,7 +21,14 @@ const errorMessage = ref('')
 const sessionId = ref(0)
 const messageList = ref(null)
 
-const canSend = computed(() => question.value.trim().length > 0 && !isStreaming.value)
+const canSend = computed(() => (
+  question.value.trim().length > 0
+  && model.value.trim().length > 0
+  && Number.isFinite(Number(score.value))
+  && Number(score.value) >= 0
+  && Number(score.value) <= 1
+  && !isStreaming.value
+))
 const statusLabel = computed(() => isStreaming.value ? '正在连接' : '已就绪')
 
 async function ensureSession() {
@@ -139,11 +147,11 @@ async function sendMessage() {
       body: JSON.stringify({
         content,
         session_id: sessionId.value,
-        model: MODEL,
+        model: model.value.trim(),
         kb: kbEnabled.value,
         db: null,
         thinking: false,
-        score: 0.7,
+        score: Number(score.value),
       }),
     })
     if (!response.ok) {
@@ -224,6 +232,19 @@ function newChat() {
           <h1>知识问答</h1>
         </div>
         <div class="topbar-actions">
+          <div class="request-options">
+            <label class="option-field model-option">
+              <span>模型</span>
+              <select v-model="model" :disabled="isStreaming">
+                <option value="qwen3_5-122b-a10b-ali">阿里 · qwen3_5-122b-a10b-ali</option>
+                <option value="deepseek-flash">DeepSeek · deepseek-flash</option>
+              </select>
+            </label>
+            <label class="option-field score-option">
+              <span>检索阈值</span>
+              <input v-model.number="score" type="number" min="0" max="1" step="0.05" :disabled="isStreaming" />
+            </label>
+          </div>
           <label class="token-field" title="开发阶段可在这里修改 Token">
             <span>Token</span>
             <input v-model="token" type="password" spellcheck="false" />

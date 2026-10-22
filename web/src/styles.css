@@ -86,6 +86,13 @@ h1 { margin: 5px 0 0; color: #243a53; font-size: 24px; letter-spacing: -.05em; }
 .activity-state.running { background: #e5a34b; animation: pulse 1s infinite; }
 .composer-wrap { width: min(760px, calc(100% - 100px)); margin: auto auto 31px; }
 .error-banner { margin-bottom: 9px; padding: 9px 12px; border: 1px solid #f0d3d1; border-radius: 9px; color: #b76c67; background: #fff7f6; font-size: 11px; }
+.request-options { display: flex; align-items: center; gap: 12px; }
+.option-field { display: flex; align-items: center; gap: 8px; color: #929eac; font-size: 10px; }
+.option-field input, .option-field select { height: 30px; border: 1px solid #e0e6ed; border-radius: 8px; outline: none; background: #fff; color: #526579; font-size: 11px; }
+.option-field input:focus { border-color: #8eb6bd; box-shadow: 0 0 0 3px #8eb6bd20; }
+.option-field select:focus { border-color: #8eb6bd; box-shadow: 0 0 0 3px #8eb6bd20; }
+.model-option select { width: 235px; padding: 0 8px; }
+.score-option input { width: 76px; padding: 0 8px; }
 .composer { display: flex; align-items: flex-end; gap: 10px; padding: 10px 10px 10px 16px; border: 1px solid #e0e6ed; border-radius: 15px; background: #fff; box-shadow: 0 11px 30px #263a4b0d; }
 .composer textarea { flex: 1; min-height: 28px; max-height: 130px; resize: vertical; border: 0; outline: 0; color: #435569; background: transparent; font-size: 13px; line-height: 1.7; }
 .composer textarea::placeholder { color: #b0b8c3; }
@@ -108,6 +115,10 @@ h1 { margin: 5px 0 0; color: #243a53; font-size: 24px; letter-spacing: -.05em; }
   .mode-card { justify-content: center; padding: 10px; }
   .topbar { padding: 22px 20px; }
   .token-field { display: none; }
+  .topbar { align-items: flex-start; gap: 14px; }
+  .topbar-actions { align-items: flex-end; flex-direction: column; gap: 9px; }
+  .request-options { align-items: flex-end; flex-direction: column; gap: 7px; }
+  .model-option select { width: min(235px, calc(100vw - 170px)); }
   .conversation, .composer-wrap { width: calc(100% - 34px); }
   .welcome h2 { font-size: 23px; }
 }

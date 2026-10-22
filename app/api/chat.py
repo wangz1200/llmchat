@@ -30,7 +30,7 @@ class ChatReq(BaseModel):
     thinking: bool = False
     kb: str | int | bool | None = True
     db: str | int | list[str | int] | bool | None = None
-    score: float = Field(default=0.7, ge=0, le=1)
+    score: float = Field(default=0.3, ge=0, le=1)
 
 
 def _user_id(
