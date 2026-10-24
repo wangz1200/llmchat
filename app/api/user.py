@@ -67,7 +67,7 @@ async def get_user_req(
 ):
     res = Result()
     try:
-        list_ = user_service.query_user_from_dao(
+        list_ = user_service.store.query_user_from_dao(
             user_id=user_id,
         )
         res.data = {
@@ -98,7 +98,7 @@ def add_user_req(
             "created_at": shared.util.date.now(),
         }
 
-        users = user_service.add_user_to_dao(data=data)
+        users = user_service.store.add_user_to_dao(data=data)
         res.data = {"user_id": users[0]["id"]}
         res.msg = "创建用户成功"
     except Exception as ex:
@@ -129,7 +129,7 @@ def update_user_req(
         if req.remark:
             data["remark"] = req.remark
 
-        user_service.update_user_to_dao(data=data)
+        user_service.store.update_user_to_dao(data=data)
         res.msg = "更新用户成功"
     except Exception as ex:
         res.code = -1
@@ -152,7 +152,7 @@ def delete_user_req(
         if int(operator_id) == int(req.user_id):
             raise Exception("不能删除当前登录用户")
 
-        user_service.delete_user_from_dao(user_id=req.user_id)
+        user_service.store.delete_user_from_dao(user_id=req.user_id)
         res.msg = "删除用户成功"
     except Exception as ex:
         res.code = -1
@@ -168,7 +168,7 @@ def query_user_list_req(
     """查询用户列表"""
     res = Result()
     try:
-        total, list_ = user_service.query_user_list_from_dao(
+        total, list_ = user_service.store.query_user_list_from_dao(
             keyword=keyword,
             page_no=page_no,
             page_size=page_size,
@@ -190,7 +190,7 @@ def get_user_info_req(
         if not user_id:
             raise Exception("用户未登录")
 
-        users = user_service.query_user_from_dao(
+        users = user_service.store.query_user_from_dao(
             user_id=user_id,
         )
         if not users:

@@ -281,16 +281,15 @@ class LLM(Model):
     ) -> dict:
         """Qwen3.6 official sampling defaults.
 
-        temperature<=0 is treated as "use model default" so callers can omit
-        the parameter and still get the recommended thinking/non-thinking
-        settings.
+        Omit the parameter to use the recommended thinking/non-thinking
+        defaults. An explicit zero is passed through as greedy sampling.
         """
         params = dict(
             cls.QWEN_THINKING_SAMPLING
             if thinking
             else cls.QWEN_NON_THINKING_SAMPLING
         )
-        if temperature is not None and temperature > 0:
+        if temperature is not None:
             params["temperature"] = temperature
         return params
 
@@ -441,7 +440,7 @@ class LLM(Model):
 
     def to_openai(
         self,
-        temperature: float = 0,
+        temperature: float | None = None,
         max_tokens: int = 0,
         thinking: bool = True,
     ):
@@ -469,7 +468,7 @@ class LLM(Model):
 
     def to_qwen(
         self,
-        temperature: float = 0,
+        temperature: float | None = None,
         max_tokens: int = 0,
         thinking: bool = True,
     ):
@@ -497,7 +496,7 @@ class LLM(Model):
 
     def to_deepseek(
         self,
-        temperature: float = 0,
+        temperature: float | None = None,
         max_tokens: int = 0,
         thinking: bool = True,
     ):
@@ -506,7 +505,7 @@ class LLM(Model):
             base_url=self.url,
             api_key=self.key,
             model=self.model,
-            temperature=temperature or self.temperature,
+            temperature=self.temperature if temperature is None else temperature,
             timeout=None,
             max_tokens=max_tokens or self.max_tokens,
             extra_body={
@@ -587,7 +586,7 @@ class VLM(LLM):
             },
         ]
         params = self.qwen_sampling_params(
-            temperature=temperature,
+            temperature=temperature if temperature > 0 else None,
             thinking=False,
         )
         res = self.client.chat.completions.create(

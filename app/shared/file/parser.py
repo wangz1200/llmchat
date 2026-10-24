@@ -730,3 +730,30 @@ def convert_file_to_markdown(
         )
     return markdown
 
+
+def convert_markdown_to_docx(
+        markdown: str,
+        save_path: str | Path,
+        reference: str | Path | None = None,
+) -> Path:
+    save_path = Path(save_path)
+    save_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+    extra_args = [
+        "--wrap=none",
+    ]
+    if reference:
+        extra_args.append(
+            f"--reference-doc={Path(reference).expanduser().absolute()}"
+        )
+    pypandoc.convert_text(
+        source=markdown,
+        to="docx",
+        format="gfm",
+        outputfile=str(save_path.absolute()),
+        extra_args=extra_args,
+    )
+    return save_path
+

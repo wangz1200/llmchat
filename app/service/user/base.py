@@ -441,80 +441,31 @@ class QueryUserPasswordFromDao:
             )
 
 
-class AddUserPasswordToDao:
+class UserStore:
 
     def __init__(
             self,
             state: State,
     ):
         self.state = state
-
-    def __call__(
-            self,
-            data: dict | list[dict],
-            update: bool | None = None,
-            tx: sa.Connection | None = None,
-    ):
-        data = shared.util.list_(data)
-        if not data:
-            raise Exception("数据不能为空")
-        t_password = self.state.dao.table.get(
-            name=PasswordTable.TABLE_NAME
+        self.query_user_from_dao = QueryUserFromDao(
+            state=self.state,
         )
-        stmt = self.state.dao.insert(
-            t_password, update=update
+        self.query_user_list_from_dao = QueryUserListFromDao(
+            state=self.state,
         )
-        with self.state.dao.begin(
-            tx=tx,
-        ) as tx_:
-            for i in range(0, len(data), 500):
-                tx_.execute(
-                    stmt.values(data[i:i + 500]),
-                )
-
-
-class LoginUser:
-
-    def __init__(
-            self,
-            state: State,
-    ):
-        self.state = state
+        self.add_user_to_dao = AddUserToDao(
+            state=self.state,
+        )
+        self.update_user_to_dao = UpdateUserToDao(
+            state=self.state,
+        )
+        self.delete_user_from_dao = DeleteUserFromDao(
+            state=self.state,
+        )
         self.query_user_password_from_dao = QueryUserPasswordFromDao(
             state=self.state,
         )
-
-    def __call__(
-            self,
-            user: str,
-            password: str,
-            tx: sa.Connection | None = None,
-    ) -> dict:
-        user = str(user or "").strip()
-        if not user:
-            raise ValueError("用户名不能为空")
-
-        users = self.query_user_password_from_dao(
-            user=user,
-            tx=tx,
-        )
-        if not users:
-            raise Exception("当前用户不存在")
-
-        user_info = users[0]
-        if user_info["password"] != password:
-            raise Exception("密码错误")
-
-        token = shared.auth.new(
-            user_id=user_info["user_id"],
-            user=user_info["user"],
-        )
-        return {
-            "token": token,
-            "user_id": user_info["user_id"],
-            "user": user_info["user"],
-            "user_name": user_info["user_name"],
-        }
 
 
 class UpdateUserPassword:
@@ -606,75 +557,3 @@ class EnsureDefaultAdmin:
                 update=False,
                 tx=tx,
             )
-
-
-class UserService:
-
-    def __init__(
-            self,
-            state: State | None = None,
-    ):
-        self.state: State | None = None
-        self.query_user_from_dao: QueryUserFromDao | None = None
-        self.query_user_list_from_dao: QueryUserListFromDao | None = None
-        self.query_user_password_from_dao: QueryUserPasswordFromDao | None = None
-        self.add_user_to_dao: AddUserToDao | None = None
-        self.update_user_to_dao: UpdateUserToDao | None = None
-        self.delete_user_from_dao: DeleteUserFromDao | None = None
-        self.login: LoginUser | None = None
-        self.update_user_password: UpdateUserPassword | None = None
-        self.ensure_default_admin: EnsureDefaultAdmin | None = None
-        if state is not None:
-            self.init(state=state)
-
-    def init(
-            self,
-            state: State,
-    ) -> None:
-        self.state = state
-        self.query_user_from_dao = QueryUserFromDao(
-            state=self.state,
-        )
-        self.query_user_list_from_dao = QueryUserListFromDao(
-            state=self.state,
-        )
-        self.query_user_password_from_dao = QueryUserPasswordFromDao(
-            state=self.state,
-        )
-        self.add_user_to_dao = AddUserToDao(
-            state=self.state,
-        )
-        self.update_user_to_dao = UpdateUserToDao(
-            state=self.state,
-        )
-        self.delete_user_from_dao = DeleteUserFromDao(
-            state=self.state,
-        )
-        self.login = LoginUser(
-            state=self.state,
-        )
-        self.update_user_password = UpdateUserPassword(
-            state=self.state,
-        )
-        self.ensure_default_admin = EnsureDefaultAdmin(
-            state=self.state,
-        )
-        self.ensure_default_admin()
-
-
-user = UserService()
-
-
-__all__ = (
-    "AddUserToDao",
-    "DeleteUserFromDao",
-    "EnsureDefaultAdmin",
-    "LoginUser",
-    "QueryUserFromDao",
-    "QueryUserListFromDao",
-    "QueryUserPasswordFromDao",
-    "UpdateUserPassword",
-    "UpdateUserToDao",
-    "UserService",
-    "user",
-)

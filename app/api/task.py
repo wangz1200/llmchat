@@ -88,7 +88,7 @@ async def query_task_req(
 ) -> Result:
     res = Result()
     try:
-        list_ = task_service.query_task_from_dao(
+        list_ = task_service.store.query_task_from_dao(
             task_id=task_id,
             name=name,
             type_=type_,
@@ -113,7 +113,7 @@ async def query_task_list_req(
 ) -> Result:
     res = Result()
     try:
-        total, list_ = task_service.query_task_list_from_dao(
+        total, list_ = task_service.store.query_task_list_from_dao(
             task_id=task_id,
             task_name=task_name,
             task_type=task_type,
@@ -182,7 +182,7 @@ async def update_task_req(
             exclude={"task_id"},
             exclude_unset=True,
         )
-        task_service.update_task_to_dao(
+        task_service.store.update_task_to_dao(
             data={
                 "task_id": req.task_id,
                 **values,
@@ -200,7 +200,7 @@ async def delete_task_req(
 ) -> Result:
     res = Result()
     try:
-        task_service.delete_task_from_dao(task_id=task_id)
+        task_service.store.delete_task_from_dao(task_id=task_id)
         res.msg = "删除任务成功"
     except Exception as ex:
         res.code = -1
@@ -214,7 +214,7 @@ async def query_task_log_req(
 ) -> Result:
     res = Result()
     try:
-        list_ = task_service.query_task_log_from_dao(
+        list_ = task_service.store.query_task_log_from_dao(
             log_id=log_id,
             task_id=task_id,
         )
@@ -236,7 +236,7 @@ async def query_task_log_list_req(
 ) -> Result:
     res = Result()
     try:
-        total, list_ = task_service.query_task_log_list_from_dao(
+        total, list_ = task_service.store.query_task_log_list_from_dao(
             log_id=log_id,
             task_id=task_id,
             status=status,
@@ -279,7 +279,7 @@ async def add_task_log_req(
                 "created_at": datetime,
             })
 
-        task_service.add_task_log_to_dao(
+        task_service.store.add_task_log_to_dao(
             data=data,
             update=req.update,
         )
@@ -309,14 +309,15 @@ async def reset_task_req(
     return res
 
 
-async def run_task_req(
+def run_task_req(
         r: fa.Request,
         req: RunTaskReq,
-):
+) -> Result:
     res = Result()
     try:
-        result = task_service.sync_file_task.run(
+        result = task_service.run(
             task_id=req.task_id,
+            authorization=_request_token(r),
         )
         res.data = result
         res.msg = "任务执行成功"

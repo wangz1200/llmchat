@@ -652,3 +652,75 @@ class ResetTask:
         )
         return values
 
+
+class Task:
+
+    __tasks__: dict[str, type[Task]] = {}
+
+    TASK_TYPE = ""
+
+    def __init_subclass__(
+            cls,
+            **kwargs,
+    ):
+        super().__init_subclass__(**kwargs)
+        if cls.TASK_TYPE and cls.TASK_TYPE not in Task.__tasks__:
+            Task.__tasks__[cls.TASK_TYPE] = cls
+
+    def __init__(
+            self,
+            state: State,
+    ):
+        self.state = state
+        self.store = TaskStore(
+            state=self.state,
+        )
+
+    def _log(
+            self,
+            task_id: int,
+            user_id: int,
+            remark: str,
+    ) -> None:
+        self.store.add_task_log_to_dao(
+            data={
+                "id": shared.sid.new(),
+                "task_id": task_id,
+                "status": "running",
+                "remark": remark,
+                "created_by": user_id,
+                "created_at": shared.util.date.now(),
+            },
+        )
+
+    def run(
+            self,
+            task_id: str | int,
+            authorization: str = "",
+    ) -> dict | None:
+        raise NotImplementedError
+
+    @classmethod
+    def get(
+            cls,
+            name: str,
+    ) -> type[Task] | None:
+        return cls.__tasks__.get(
+            str(name or "").strip().lower(),
+        )
+
+    @classmethod
+    def create(
+            cls,
+            name: str,
+            state: State,
+    ) -> Task | None:
+        task_class = cls.get(
+            name=name,
+        )
+        if task_class is None:
+            return None
+        return task_class(
+            state=state,
+        )
+
