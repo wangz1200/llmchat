@@ -3,16 +3,20 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "description": "LLMChat 前端：流式问答与用户 / 知识 / 任务管理后台（Vue 3 + Vite）",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@vitejs/plugin-vue": "latest",
     "dompurify": "^3.4.17",
     "marked": "^18.1.1",
-    "vite": "latest",
-    "vue": "latest"
+    "vue": "^3.5.44",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.10",
+    "vite": "^8.3.4"
   }
 }

@@ -1,0 +1,1607 @@
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+
+import AppIcon from '@/components/AppIcon.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import UserAvatar from '@/components/UserAvatar.vue'
+import { useToast } from '@/composables/useToast'
+import { createSession, deleteSession, sessions, touchSession } from '@/mock/db'
+import { models, streamChat } from '@/mock/chat'
+import { currentUser } from '@/utils/auth'
+import { formatTime, truncate } from '@/utils/format'
+import { plainText, renderMarkdown } from '@/utils/markdown'
+
+const router = useRouter()
+const toast = useToast()
+const user = currentUser()
+
+const activeId = ref(sessions[0]?.id || 0)
+const activeSession = computed(() => sessions.find((item) => item.id === activeId.value) || sessions[0])
+const messages = computed(() => activeSession.value?.messages || [])
+
+const input = ref('')
+const model = ref(activeSession.value?.model || 'gxllm')
+const useKb = ref(true)
+const deepThinking = ref(true)
+const score = ref(0.3)
+const streaming = ref(false)
+const signal = ref(null)
+const search = ref('')
+const listRef = ref(null)
+const composerRef = ref(null)
+const sidebarOpen = ref(false)
+const feedback = ref({})
+const deleteTarget = ref(null)
+const confirmOpen = ref(false)
+
+const hasMessages = computed(() => messages.value.length > 0)
+const canSend = computed(() => input.value.trim().length > 0 && !streaming.value)
+const lastAssistantId = computed(() => {
+  const last = [...messages.value].reverse().find((item) => item.role === 'assistant')
+  return last?.id || ''
+})
+
+const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+
+/* ---------------- 会话分组 ---------------- */
+
+function groupLabel(timestamp) {
+  const startOfToday = new Date()
+  startOfToday.setHours(0, 0, 0, 0)
+  const startOfDay = new Date(timestamp)
+  startOfDay.setHours(0, 0, 0, 0)
+  const days = Math.round((startOfToday - startOfDay) / 86400000)
+  if (days <= 0) return '今天'
+  if (days === 1) return '昨天'
+  if (days < 7) return '最近 7 天'
+  return '更早'
+}
+
+const groups = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  const filtered = sessions.filter((session) => {
+    if (!keyword) return true
+    if (session.title.toLowerCase().includes(keyword)) return true
+    return session.messages.some((message) => String(message.content || '').toLowerCase().includes(keyword))
+  })
+  const ordered = [...filtered].sort((a, b) => b.updatedAt - a.updatedAt)
+  const map = new Map()
+  ordered.forEach((session) => {
+    const label = groupLabel(session.updatedAt)
+    if (!map.has(label)) map.set(label, [])
+    map.get(label).push(session)
+  })
+  return [...map.entries()].map(([label, items]) => ({ label, items }))
+})
+
+function previewOf(session) {
+  const last = [...session.messages].reverse().find((message) => message.content)
+  if (!last) return '还没有消息'
+  return plainText(last.content, 36)
+}
+
+/* ---------------- 会话操作 ---------------- */
+
+function openSession(session) {
+  if (streaming.value) {
+    toast.info('请先停止当前回答')
+    return
+  }
+  activeId.value = session.id
+  model.value = session.model || 'gxllm'
+  sidebarOpen.value = false
+}
+
+function newChat() {
+  if (streaming.value) {
+    toast.info('请先停止当前回答')
+    return
+  }
+  const session = createSession()
+  activeId.value = session.id
+  model.value = session.model
+  sidebarOpen.value = false
+  nextTick(() => composerRef.value?.focus())
+}
+
+function askDelete(session) {
+  deleteTarget.value = session
+  confirmOpen.value = true
+}
+
+async function doDelete() {
+  const target = deleteTarget.value
+  if (!target) return
+  await deleteSession(target.id)
+  if (activeId.value === target.id) {
+    activeId.value = sessions[0]?.id || 0
+  }
+  confirmOpen.value = false
+  deleteTarget.value = null
+  toast.success('会话已删除')
+}
+
+/* ---------------- 发送与流式渲染 ---------------- */
+
+function scrollToBottom(force = false) {
+  nextTick(() => {
+    const element = listRef.value
+    if (!element) return
+    const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 160
+    if (force || nearBottom) element.scrollTop = element.scrollHeight
+  })
+}
+
+function applyEvent(event, reply) {
+  switch (event.type) {
+    case 'thinking-start':
+      reply.thinkingOpen = true
+      break
+    case 'thinking':
+      reply.thinking += event.text
+      break
+    case 'thinking-end':
+      break
+    case 'content':
+      reply.content += event.text
+      break
+    case 'tool': {
+      const existing = reply.tools.find((item) => item.name === event.name)
+      if (existing) {
+        existing.status = event.status
+        existing.detail = event.detail
+      } else {
+        reply.tools.push({ name: event.name, detail: event.detail, status: event.status })
+      }
+      break
+    }
+    case 'reference':
+      reply.refs = event.refs
+      break
+    case 'done':
+      reply.status = 'done'
+      break
+    default:
+      break
+  }
+}
+
+async function sendMessage(override, options = {}) {
+  const content = String(override ?? input.value).trim()
+  if (!content || streaming.value) return
+
+  let session = activeSession.value
+  if (!session) {
+    session = createSession()
+    activeId.value = session.id
+  }
+
+  if (options.withUser !== false) {
+    session.messages.push({ id: uid(), role: 'user', content, createdAt: Date.now() })
+  }
+
+  const draft = {
+    id: uid(),
+    role: 'assistant',
+    content: '',
+    thinking: '',
+    thinkingOpen: false,
+    tools: [],
+    refs: [],
+    createdAt: Date.now(),
+    status: 'streaming',
+  }
+  session.messages.push(draft)
+  // 从 reactive 数组里读回代理对象，后续逐字追加才能触发视图更新。
+  const reply = session.messages[session.messages.length - 1]
+
+  if (session.messages.length <= 2) {
+    session.title = truncate(content, 18)
+  }
+  session.model = model.value
+  touchSession(session)
+
+  input.value = ''
+  autoGrow()
+  streaming.value = true
+  signal.value = { cancelled: false }
+  scrollToBottom(true)
+
+  try {
+    const stream = streamChat({
+      prompt: content,
+      model: model.value,
+      useKb: useKb.value,
+      deepThinking: deepThinking.value,
+      signal: signal.value,
+    })
+    for await (const event of stream) {
+      if (signal.value?.cancelled) break
+      applyEvent(event, reply)
+      scrollToBottom()
+    }
+    if (!signal.value?.cancelled) {
+      reply.status = 'done'
+      if (!reply.content) reply.content = '服务已结束本次请求，但没有返回可展示的文本。'
+    }
+  } catch (error) {
+    reply.status = 'error'
+    reply.content += `\n\n> 生成失败：${error.message || '未知错误'}`
+  } finally {
+    if (reply.status === 'streaming') reply.status = 'stopped'
+    streaming.value = false
+    signal.value = null
+    reply.thinkingOpen = false
+    session.updatedAt = Date.now()
+    scrollToBottom(true)
+    nextTick(() => composerRef.value?.focus())
+  }
+}
+
+function stopGenerating() {
+  if (!signal.value) return
+  signal.value.cancelled = true
+  streaming.value = false
+  const last = messages.value[messages.value.length - 1]
+  if (last && last.status === 'streaming') last.status = 'stopped'
+  toast.info('已停止生成')
+}
+
+function regenerate() {
+  if (streaming.value) return
+  const list = messages.value
+  const lastIndex = list.length - 1
+  const last = list[lastIndex]
+  if (!last || last.role !== 'assistant') return
+  const userMessage = [...list].reverse().find((item) => item.role === 'user')
+  list.splice(lastIndex, 1)
+  if (userMessage) {
+    sendMessage(userMessage.content, { withUser: false })
+  }
+}
+
+async function copyMessage(message) {
+  try {
+    await navigator.clipboard.writeText(message.content || '')
+    toast.success('已复制到剪贴板')
+  } catch {
+    toast.error('复制失败，请手动选择文本')
+  }
+}
+
+function rate(message, value) {
+  feedback.value[message.id] = feedback.value[message.id] === value ? '' : value
+  if (feedback.value[message.id]) toast.success(value === 'up' ? '感谢反馈' : '已记录，我们会继续优化')
+}
+
+/* ---------------- 输入框 ---------------- */
+
+function autoGrow() {
+  const element = composerRef.value
+  if (!element) return
+  element.style.height = 'auto'
+  element.style.height = `${Math.min(element.scrollHeight, 168)}px`
+}
+
+function handleKeydown(event) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault()
+    sendMessage()
+  }
+}
+
+watch(activeId, () => {
+  const session = activeSession.value
+  if (session) model.value = session.model || 'gxllm'
+  scrollToBottom(true)
+})
+
+watch(model, (value) => {
+  if (activeSession.value) activeSession.value.model = value
+})
+
+onBeforeUnmount(() => {
+  if (signal.value) signal.value.cancelled = true
+})
+</script>
+
+<template>
+  <div class="chat-shell">
+    <!-- 会话侧栏 -->
+    <aside class="chat-side" :class="{ open: sidebarOpen }">
+      <div class="chat-side-head">
+        <button class="brand brand-button" type="button" @click="router.push('/admin/overview')">
+          <span class="brand-mark">L</span>
+          <span class="brand-text">
+            <span class="brand-name">LLMChat</span>
+            <span class="brand-sub">智能问答工作台</span>
+          </span>
+        </button>
+        <button class="icon-btn side-close" type="button" aria-label="关闭会话列表" @click="sidebarOpen = false">
+          <AppIcon name="close" :size="17" />
+        </button>
+      </div>
+
+      <button class="btn btn-primary new-chat" type="button" @click="newChat">
+        <AppIcon name="plus" :size="16" />
+        新建对话
+      </button>
+
+      <div class="side-search input-wrap">
+        <AppIcon class="input-icon" name="search" :size="15" />
+        <input v-model="search" class="input search-input" type="search" placeholder="搜索历史会话" />
+      </div>
+
+      <div class="session-list">
+        <template v-if="groups.length">
+          <div v-for="group in groups" :key="group.label" class="session-group">
+            <div class="session-group-label">{{ group.label }}</div>
+            <div
+              v-for="session in group.items"
+              :key="session.id"
+              class="session-item"
+              :class="{ active: session.id === activeId }"
+              role="button"
+              tabindex="0"
+              @click="openSession(session)"
+              @keydown.enter="openSession(session)"
+            >
+              <span class="session-avatar">
+                <AppIcon name="chat" :size="14" />
+              </span>
+              <span class="session-text">
+                <span class="session-title">{{ session.title }}</span>
+                <span class="session-preview">{{ previewOf(session) }}</span>
+              </span>
+              <span class="session-time">{{ formatTime(session.updatedAt) }}</span>
+              <button class="icon-btn session-delete" type="button" title="删除会话" @click.stop="askDelete(session)">
+                <AppIcon name="trash" :size="14" />
+              </button>
+            </div>
+          </div>
+        </template>
+        <EmptyState v-else title="没有匹配的会话" desc="换个关键词，或新建一个对话开始提问。" icon="search" />
+      </div>
+
+      <div class="chat-side-foot">
+        <button class="back-admin" type="button" @click="router.push('/admin/overview')">
+          <AppIcon name="grid" :size="15" />
+          进入管理后台
+        </button>
+        <div class="side-user">
+          <UserAvatar :name="user.name" :size="28" round />
+          <div class="side-user-text">
+            <div class="strong">{{ user.name }}</div>
+            <div class="muted">管理员</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div v-if="sidebarOpen" class="chat-side-mask" @click="sidebarOpen = false"></div>
+
+    <!-- 主区 -->
+    <section class="chat-main">
+      <header class="chat-top">
+        <div class="chat-top-left">
+          <button class="icon-btn chat-menu" type="button" aria-label="会话列表" @click="sidebarOpen = true">
+            <AppIcon name="menu" :size="19" />
+          </button>
+          <div class="chat-title">
+            <h1>{{ activeSession?.title || '新的对话' }}</h1>
+            <div class="chat-sub">
+              <span class="dot-live"></span>
+              演示数据 · {{ models.find((item) => item.value === model)?.label || model }}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div ref="listRef" class="chat-scroll" :class="{ empty: !hasMessages }">
+        <div v-if="!hasMessages" class="welcome">
+          <div class="welcome-mark">
+            <AppIcon name="sparkles" :size="26" />
+          </div>
+          <p class="welcome-kicker">KNOWLEDGE ASSISTANT</p>
+          <h2>今天想从知识库里了解什么？</h2>
+          <p class="welcome-desc">
+            基于已入库的制度、报告与业务文档作答。回答会展示检索片段与引用来源，你可以继续追问或让它生成报告。
+          </p>
+        </div>
+
+        <div v-else class="message-list">
+          <article
+            v-for="message in messages"
+            :key="message.id"
+            class="message"
+            :class="message.role"
+          >
+            <div v-if="message.role === 'assistant'" class="message-avatar assistant">
+              <AppIcon name="sparkles" :size="16" />
+            </div>
+
+            <div class="message-main">
+              <div v-if="message.role === 'assistant'" class="message-meta">
+                <span class="strong">LLMChat</span>
+                <StatusBadge v-if="message.status === 'streaming'" tone="amber">生成中</StatusBadge>
+                <StatusBadge v-else-if="message.status === 'stopped'" tone="gray">已停止</StatusBadge>
+                <StatusBadge v-else-if="message.status === 'error'" tone="red">生成失败</StatusBadge>
+              </div>
+
+              <template v-if="message.role === 'user'">
+                <div class="user-bubble">{{ message.content }}</div>
+                <div class="message-meta user-meta">
+                  <span>你 · {{ formatTime(message.createdAt) }}</span>
+                </div>
+              </template>
+
+              <template v-else>
+                <div v-if="message.thinking" class="thinking">
+                  <button class="thinking-head" type="button" @click="message.thinkingOpen = !message.thinkingOpen">
+                    <AppIcon name="sparkles" :size="13" />
+                    <span>{{ message.status === 'streaming' ? '深度思考中…' : '深度思考过程' }}</span>
+                    <AppIcon
+                      class="thinking-arrow"
+                      :class="{ open: message.thinkingOpen }"
+                      name="chevronDown"
+                      :size="13"
+                    />
+                  </button>
+                  <pre v-if="message.thinkingOpen" class="thinking-body">{{ message.thinking }}</pre>
+                </div>
+
+                <div v-if="message.tools?.length" class="tool-row">
+                  <span
+                    v-for="tool in message.tools"
+                    :key="tool.name"
+                    class="tool-chip"
+                    :class="{ running: tool.status === 'running' }"
+                  >
+                    <AppIcon :name="tool.status === 'running' ? 'refresh' : 'check'" :size="12" />
+                    {{ tool.name }}
+                    <em v-if="tool.detail">· {{ tool.detail }}</em>
+                  </span>
+                </div>
+
+                <div class="markdown-body" v-html="renderMarkdown(message.content)"></div>
+                <span v-if="message.status === 'streaming' && message.id === lastAssistantId" class="typing-caret"></span>
+
+                <div v-if="message.refs?.length" class="refs">
+                  <div class="refs-head">
+                    <AppIcon name="link" :size="13" />
+                    引用来源 · {{ message.refs.length }} 个片段
+                  </div>
+                  <div class="refs-list">
+                    <article v-for="(ref, index) in message.refs" :key="`${ref.name}-${index}`" class="ref-card">
+                      <div class="ref-top">
+                        <span class="ref-index">{{ index + 1 }}</span>
+                        <span class="ref-name">{{ ref.name }}</span>
+                        <span class="ref-score">{{ Math.round((ref.score || 0) * 100) }}%</span>
+                      </div>
+                      <p class="ref-snippet">{{ ref.snippet }}</p>
+                    </article>
+                  </div>
+                </div>
+
+                <div class="message-actions">
+                  <button class="action-btn" type="button" @click="copyMessage(message)">
+                    <AppIcon name="copy" :size="14" />
+                    复制
+                  </button>
+                  <button
+                    class="action-btn"
+                    type="button"
+                    :disabled="streaming || message.id !== lastAssistantId"
+                    @click="regenerate"
+                  >
+                    <AppIcon name="refresh" :size="14" />
+                    重新生成
+                  </button>
+                  <span class="spacer"></span>
+                  <button
+                    class="action-btn icon-only"
+                    :class="{ active: feedback[message.id] === 'up' }"
+                    type="button"
+                    title="有帮助"
+                    @click="rate(message, 'up')"
+                  >
+                    <AppIcon name="thumbUp" :size="14" />
+                  </button>
+                  <button
+                    class="action-btn icon-only"
+                    :class="{ active: feedback[message.id] === 'down' }"
+                    type="button"
+                    title="需要改进"
+                    @click="rate(message, 'down')"
+                  >
+                    <AppIcon name="thumbDown" :size="14" />
+                  </button>
+                </div>
+              </template>
+            </div>
+
+          </article>
+        </div>
+      </div>
+
+      <footer class="composer-area">
+        <div class="composer">
+          <textarea
+            ref="composerRef"
+            v-model="input"
+            class="composer-input"
+            rows="1"
+            placeholder="输入问题，Enter 发送，Shift + Enter 换行…"
+            :disabled="streaming"
+            @input="autoGrow"
+            @keydown="handleKeydown"
+          ></textarea>
+
+          <div class="composer-bar">
+            <div class="composer-opts">
+              <label class="opt-select">
+                <AppIcon name="bot" :size="14" />
+                <select v-model="model" :disabled="streaming" aria-label="选择模型">
+                  <option v-for="item in models" :key="item.value" :value="item.value">{{ item.label }}</option>
+                </select>
+              </label>
+              <button
+                class="opt-chip"
+                :class="{ active: useKb }"
+                type="button"
+                :disabled="streaming"
+                @click="useKb = !useKb"
+              >
+                <AppIcon name="book" :size="14" />
+                知识库
+              </button>
+              <button
+                class="opt-chip"
+                :class="{ active: deepThinking }"
+                type="button"
+                :disabled="streaming"
+                @click="deepThinking = !deepThinking"
+              >
+                <AppIcon name="sparkles" :size="14" />
+                深度思考
+              </button>
+              <label class="opt-range" title="向量检索相似度阈值">
+                阈值
+                <input v-model.number="score" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
+                <span class="mono">{{ Number(score).toFixed(2) }}</span>
+              </label>
+            </div>
+
+            <div class="composer-send">
+              <span class="send-hint">Enter 发送</span>
+              <button v-if="streaming" class="btn btn-ghost stop-btn" type="button" @click="stopGenerating">
+                <AppIcon name="stop" :size="14" />
+                停止
+              </button>
+              <button v-else class="send-btn" type="button" :disabled="!canSend" aria-label="发送" @click="sendMessage()">
+                <AppIcon name="send" :size="18" />
+              </button>
+            </div>
+          </div>
+        </div>
+        <p class="composer-tip">演示模式：回答由本地模拟数据生成，未连接后端服务。</p>
+      </footer>
+    </section>
+
+    <ConfirmDialog
+      v-model:open="confirmOpen"
+      title="删除会话"
+      :message="`确定删除会话「${deleteTarget?.title || ''}」吗？删除后无法恢复。`"
+      confirm-text="删除"
+      @confirm="doDelete"
+    />
+  </div>
+</template>
+
+<style scoped>
+.chat-shell {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* ---------- 侧栏 ---------- */
+.chat-side {
+  display: flex;
+  width: 292px;
+  flex: 0 0 292px;
+  flex-direction: column;
+  padding: 20px 14px 14px;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.chat-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 18px;
+}
+
+.brand-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+
+.brand-mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 11px;
+  color: #fff;
+  background: var(--navy-800);
+  font-size: 17px;
+  font-weight: 800;
+  box-shadow: 0 6px 14px rgba(22, 47, 71, 0.22);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.brand-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.brand-sub {
+  color: var(--ink-400);
+  font-size: 10.5px;
+}
+
+.side-close {
+  display: none;
+}
+
+.new-chat {
+  width: 100%;
+  height: 38px;
+  margin-bottom: 12px;
+}
+
+.side-search {
+  position: relative;
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+/* 与「新建对话」按钮同宽，避免全局搜索框宽度影响侧栏布局 */
+.side-search .search-input {
+  width: 100%;
+  height: 38px;
+}
+
+.session-list {
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.session-group + .session-group {
+  margin-top: 14px;
+}
+
+.session-group-label {
+  padding: 4px 10px 6px;
+  color: var(--ink-300);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.session-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  margin-bottom: 2px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.16s var(--ease);
+}
+
+.session-item:hover {
+  background: var(--surface-2);
+}
+
+.session-item.active {
+  background: var(--teal-050);
+}
+
+.session-avatar {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  margin-top: 1px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--ink-400);
+  background: var(--surface-3);
+}
+
+.session-item.active .session-avatar {
+  color: var(--teal-700);
+  background: var(--teal-100);
+}
+
+.session-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.session-title {
+  overflow: hidden;
+  color: var(--ink-700);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-item.active .session-title {
+  color: var(--teal-700);
+}
+
+.session-preview {
+  overflow: hidden;
+  color: var(--ink-300);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-time {
+  color: var(--ink-300);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.session-delete {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  background: var(--surface);
+}
+
+.session-item:hover .session-delete {
+  display: grid;
+}
+
+.session-item:hover .session-time {
+  visibility: hidden;
+}
+
+.chat-side-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.back-admin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 9px;
+  color: var(--ink-500);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.back-admin:hover {
+  color: var(--ink-900);
+  background: var(--surface-2);
+}
+
+.side-user {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 6px;
+  padding: 6px 9px;
+}
+
+.side-user-text {
+  display: flex;
+  flex-direction: column;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.side-user-text .muted {
+  font-size: 10.5px;
+}
+
+/* ---------- 主区 ---------- */
+.chat-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  background: linear-gradient(180deg, #fbfcfd 0%, var(--bg) 100%);
+}
+
+.chat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 68px;
+  padding: 0 26px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.chat-top-left {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.chat-menu {
+  display: none;
+}
+
+.chat-title h1 {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  color: var(--ink-400);
+  font-size: 11px;
+}
+
+.dot-live {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--teal-500);
+}
+
+.chat-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 26px 26px 8px;
+}
+
+/* ---------- 欢迎页 ---------- */
+.welcome {
+  width: min(760px, 100%);
+  margin: 4vh auto 0;
+  text-align: center;
+}
+
+.chat-scroll.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-scroll.empty .welcome {
+  margin: 0 auto;
+}
+
+.welcome-mark {
+  display: grid;
+  width: 62px;
+  height: 62px;
+  margin: 0 auto 18px;
+  place-items: center;
+  border: 1px solid #d3e8e4;
+  border-radius: 20px;
+  color: var(--teal-600);
+  background: linear-gradient(145deg, #eaf6f4, #fbfdfd);
+  box-shadow: 0 12px 28px rgba(47, 148, 134, 0.12);
+}
+
+.welcome-kicker {
+  color: var(--teal-600);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+}
+
+.welcome h2 {
+  margin: 10px 0 10px;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.welcome-desc {
+  max-width: 520px;
+  margin: 0 auto;
+  color: var(--ink-400);
+  font-size: 12.5px;
+  line-height: 1.8;
+}
+
+/* ---------- 消息 ---------- */
+.message-list {
+  width: min(820px, 100%);
+  margin: 0 auto;
+  padding-bottom: 6px;
+}
+
+.message {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 26px;
+}
+
+.message.user {
+  justify-content: flex-end;
+}
+
+.message-avatar {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+}
+
+.message-avatar.assistant {
+  color: var(--teal-700);
+  background: var(--teal-100);
+}
+
+.message-main {
+  min-width: 0;
+  max-width: calc(100% - 44px);
+}
+
+.message.user .message-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.message-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  color: var(--ink-400);
+  font-size: 11px;
+}
+
+.user-meta {
+  margin-top: 5px;
+  margin-bottom: 0;
+}
+
+.user-bubble {
+  padding: 11px 15px;
+  border-radius: 14px 4px 14px 14px;
+  color: #fff;
+  background: var(--navy-800);
+  box-shadow: 0 8px 20px rgba(22, 47, 71, 0.16);
+  font-size: 13.5px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body {
+  color: var(--ink-700);
+  font-size: 13.5px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body :deep(h1:first-child),
+.markdown-body :deep(h2:first-child),
+.markdown-body :deep(h3:first-child),
+.markdown-body :deep(p:first-child) {
+  margin-top: 0;
+}
+
+.markdown-body :deep(p) {
+  margin: 0 0 10px;
+}
+
+.markdown-body :deep(h1),
+.markdown-body :deep(h2),
+.markdown-body :deep(h3),
+.markdown-body :deep(h4) {
+  margin: 18px 0 8px;
+  color: var(--ink-900);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.markdown-body :deep(h2) {
+  font-size: 1.18em;
+}
+
+.markdown-body :deep(h3) {
+  font-size: 1.06em;
+}
+
+.markdown-body :deep(ul),
+.markdown-body :deep(ol) {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.markdown-body :deep(ul) {
+  list-style: disc;
+}
+
+.markdown-body :deep(ol) {
+  list-style: decimal;
+}
+
+.markdown-body :deep(li + li) {
+  margin-top: 4px;
+}
+
+.markdown-body :deep(blockquote) {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-left: 3px solid #cfe4e0;
+  border-radius: 0 8px 8px 0;
+  color: var(--ink-500);
+  background: var(--teal-050);
+}
+
+.markdown-body :deep(code) {
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: var(--teal-700);
+  background: var(--surface-3);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.markdown-body :deep(pre) {
+  margin: 10px 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border-radius: 10px;
+  background: #f4f7f9;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.markdown-body :deep(pre code) {
+  padding: 0;
+  background: none;
+  color: var(--ink-700);
+}
+
+.markdown-body :deep(table) {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+}
+
+.markdown-body :deep(th),
+.markdown-body :deep(td) {
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.markdown-body :deep(th) {
+  background: var(--surface-2);
+  font-weight: 700;
+}
+
+.markdown-body :deep(a) {
+  color: var(--teal-700);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.typing-caret {
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  margin-left: 2px;
+  border-radius: 2px;
+  background: var(--teal-500);
+  vertical-align: -2px;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* 深度思考 */
+.thinking {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.thinking-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  color: var(--ink-400);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.thinking-arrow {
+  margin-left: auto;
+  transition: transform 0.2s var(--ease);
+}
+
+.thinking-arrow.open {
+  transform: rotate(180deg);
+}
+
+.thinking-body {
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--ink-400);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
+/* 工具调用 */
+.tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-500);
+  background: #fff;
+  font-size: 10.5px;
+}
+
+.tool-chip em {
+  color: var(--ink-300);
+  font-style: normal;
+}
+
+.tool-chip.running {
+  color: var(--amber-600);
+  border-color: #f0dfc2;
+  background: var(--amber-100);
+}
+
+.tool-chip.running :deep(svg) {
+  animation: spin 1.1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 引用 */
+.refs {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.refs-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--ink-400);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.refs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ref-card {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.ref-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.ref-index {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--teal-700);
+  background: var(--teal-100);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.ref-name {
+  overflow: hidden;
+  flex: 1;
+  color: var(--ink-700);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-score {
+  color: var(--teal-600);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.ref-snippet {
+  margin-top: 4px;
+  color: var(--ink-400);
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+/* 消息操作 */
+.message-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 10px;
+  opacity: 0.55;
+  transition: opacity 0.16s var(--ease);
+}
+
+.message:hover .message-actions,
+.message-actions:focus-within {
+  opacity: 1;
+}
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--ink-400);
+  font-size: 11.5px;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+}
+
+.action-btn:hover:not(:disabled) {
+  color: var(--ink-900);
+  background: var(--surface-3);
+}
+
+.action-btn:disabled {
+  opacity: 0.35;
+}
+
+.action-btn.icon-only {
+  padding: 0 7px;
+}
+
+.action-btn.active {
+  color: var(--teal-700);
+  background: var(--teal-100);
+}
+
+.message-actions .spacer {
+  flex: 1;
+}
+
+/* ---------- 输入区 ---------- */
+.composer-area {
+  width: min(860px, calc(100% - 52px));
+  margin: 0 auto;
+  padding: 10px 0 16px;
+}
+
+.composer {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: #fff;
+  box-shadow: 0 10px 30px rgba(23, 40, 58, 0.07);
+  transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+}
+
+.composer:focus-within {
+  border-color: #9ac9c1;
+  box-shadow: 0 12px 34px rgba(47, 148, 134, 0.12);
+}
+
+.composer-input {
+  display: block;
+  width: 100%;
+  max-height: 168px;
+  padding: 15px 16px 4px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-900);
+  font-size: 13.5px;
+  line-height: 1.7;
+  resize: none;
+}
+
+.composer-input::placeholder {
+  color: var(--ink-300);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px 9px 12px;
+}
+
+.composer-opts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.opt-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 5px 0 8px;
+  border-radius: 8px;
+  color: var(--ink-500);
+  background: var(--surface-2);
+}
+
+.opt-select select {
+  max-width: 158px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-700);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.opt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ink-400);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: all 0.16s var(--ease);
+}
+
+.opt-chip:hover:not(:disabled) {
+  color: var(--ink-700);
+  background: var(--surface-2);
+}
+
+.opt-chip.active {
+  color: var(--teal-700);
+  border-color: #cfe7e2;
+  background: var(--teal-050);
+}
+
+.opt-chip:disabled {
+  opacity: 0.55;
+}
+
+.opt-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--ink-400);
+  font-size: 11px;
+}
+
+.opt-range input[type='range'] {
+  width: 66px;
+  accent-color: var(--teal-500);
+}
+
+.opt-range .mono {
+  color: var(--ink-500);
+  font-size: 10.5px;
+}
+
+.composer-send {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.send-hint {
+  color: var(--ink-300);
+  font-size: 10.5px;
+}
+
+.send-btn {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  color: #fff;
+  background: var(--navy-800);
+  box-shadow: 0 6px 14px rgba(22, 47, 71, 0.2);
+  transition: background 0.16s var(--ease), opacity 0.16s var(--ease), transform 0.16s var(--ease);
+}
+
+.send-btn:hover:not(:disabled) {
+  background: var(--navy-700);
+  transform: translateY(-1px);
+}
+
+.send-btn:disabled {
+  opacity: 0.35;
+  box-shadow: none;
+}
+
+.stop-btn {
+  height: 34px;
+}
+
+.composer-tip {
+  margin-top: 7px;
+  color: var(--ink-300);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.chat-side-mask {
+  display: none;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 900px) {
+  .chat-top {
+    min-height: 60px;
+    padding: 0 14px;
+    gap: 8px;
+  }
+
+  .chat-sub {
+    display: none;
+  }
+
+  .chat-side {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 50;
+    height: 100%;
+    transform: translateX(-100%);
+    transition: transform 0.24s var(--ease);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .chat-side.open {
+    transform: translateX(0);
+  }
+
+  .side-close {
+    display: grid;
+  }
+
+  .chat-side-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    display: block;
+    background: rgba(11, 26, 40, 0.42);
+  }
+
+  .chat-menu {
+    display: grid;
+  }
+
+  .chat-scroll {
+    padding: 18px 14px 6px;
+  }
+
+  .composer-area {
+    width: calc(100% - 24px);
+    padding-bottom: 10px;
+  }
+
+  .composer-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .composer-send {
+    margin-left: auto;
+  }
+
+  .opt-select select {
+    max-width: 128px;
+  }
+
+  .send-hint {
+    display: none;
+  }
+
+  .opt-range {
+    display: none;
+  }
+
+  .welcome {
+    margin-top: 12px;
+  }
+
+  .welcome h2 {
+    font-size: 21px;
+  }
+}
+</style>
