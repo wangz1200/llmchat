@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 from typing import Any
 
@@ -50,9 +51,10 @@ class ChatService:
             return messages
         rows = self.store.query_chat_log_from_dao(
             session_id=session_id,
+            roles=["user", "assistant"],
         )
         for row in rows:
-            role = str(row.get("role") or "")
+            role = str(row.get("role") or "").strip().lower()
             content = str(row.get("content") or "")
             if role in {"user", "assistant"} and content:
                 messages.append({
@@ -80,6 +82,11 @@ class ChatService:
         to_model = getattr(model, f"to_{family}", None)
         if not callable(to_model):
             raise ValueError(f"模型 family 不支持: {family}")
+        self._ensure_session(
+            session_id=session_id,
+            user_id=user_id,
+            name=content,
+        )
         order = int(time.time() * 1000)
         self.store.add_chat_log_to_dao(
             data={
@@ -164,6 +171,33 @@ class ChatService:
             status="finished",
         )
 
+    def _ensure_session(
+            self,
+            session_id: str | int,
+            user_id: str | int,
+            name: str,
+    ) -> None:
+        """会话不存在时写入 chat_session；已存在则忽略（insert ignore）。"""
+        if self.state is None:
+            return
+        try:
+            id_ = int(session_id)
+        except (TypeError, ValueError):
+            return
+        try:
+            self.store.add_chat_session_to_dao(
+                data={
+                    "id": id_,
+                    "name": str(name or "")[:120],
+                    "remark": "",
+                    "created_by": int(user_id or 0),
+                    "created_at": int(time.time()),
+                },
+                update=False,
+            )
+        except Exception as ex:
+            print(f"[warn] ensure chat_session failed: {ex}", file=sys.stderr)
+
     async def chat(
             self,
             content: str,
@@ -178,6 +212,7 @@ class ChatService:
             recursion_limit: int = 32,
             thinking: bool = True,
             extra: dict | None = None,
+            context: bool = True,
     ):
         if self.state is None:
             raise RuntimeError("ChatService 尚未初始化")
@@ -195,6 +230,7 @@ class ChatService:
                     score=score,
                     thinking=thinking,
                     extra=extra,
+                    context=context,
             ):
                 yield message
             return

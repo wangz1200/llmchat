@@ -185,6 +185,16 @@ class SyncFileTask(Task):
             state=self.state,
         )
 
+    def _kb_collection(self) -> str:
+        """取配置中的知识库向量集合名称，未配置时回退 default。"""
+        try:
+            for item in self.state.config.vector.collection:
+                if str(getattr(item, "type", "")).strip().lower() == "kb":
+                    return str(item.name)
+        except Exception:
+            pass
+        return "default"
+
     def run(
             self,
             task_id: str | int,
@@ -209,6 +219,9 @@ class SyncFileTask(Task):
         vlm = str(data.get("vlm") or "").strip()
         if not llm:
             raise ValueError("文件同步任务缺少 llm")
+        vector = str(data.get("vector") or "").strip()
+        if vector in ("", "default"):
+            vector = self._kb_collection()
         self._log(
             task_id=task_id,
             user_id=user_id,
@@ -218,7 +231,7 @@ class SyncFileTask(Task):
             file_id=file_id,
             rebuild=bool(data.get("rebuild", True)),
             chunk_size=int(data.get("chunk_size", 3000)),
-            vector=str(data.get("vector", "default")),
+            vector=vector,
             llm=llm,
             vlm=vlm,
             type_=data.get("type_"),
@@ -234,12 +247,9 @@ class SyncFileTask(Task):
 class GenerateReportTask(Task):
 
     TASK_TYPE = "report.generate"
-    SKILL_NAME = "generate-report"
     EVIDENCE_TOOLS = (
-        "vector_file_wiki_search",
-        "vector_search",
-        "dao_table_list",
-        "dao_sql_execute",
+        "query",
+        "database",
     )
     TYPE_LABELS = {
         "single": "单井",
@@ -255,11 +265,9 @@ class GenerateReportTask(Task):
             state=state,
         )
         from app.service.report import report as report_service
-        from app.service.skill import skill as skill_service
         self.report = report_service
-        self.skill = skill_service
 
-    def build_prompt(
+    def build_requirements(
             self,
             name: str,
             type_: str,
@@ -267,25 +275,10 @@ class GenerateReportTask(Task):
             period: str,
             content: str,
             theme: str,
-            template: str,
-            template_path: str,
     ) -> str:
         sections = [
-            "请生成一份报告草稿。以下参数已经确认，不要向用户提问。",
-            f"报告中心主旨：{theme}",
-            "检索和写作都围绕中心主旨展开，与主旨无关的内容不写入报告。",
-            "",
-            "开始写作前必须完成的步骤（按顺序）：",
-            "1. 若给出报告模板文件路径，先用 io_read 读取该文件；",
-            "2. 调用 vector_file_wiki_search 定位与主旨相关的文档；",
-            "3. 调用 vector_search 检索这些文档的正文；",
-            "4. 需要生产、措施、归属等数字时，调用 dao_table_list、"
-            "dao_table_definition_show、dao_sql_execute 核对。",
-            "在完成上述工具调用之前，不得输出任何报告章节，也不得先写“资料不足”；"
-            "模板只提供章节标题和结构，不提供任何事实。",
-            "没有工具结果支撑的数据一律写“资料不足”，不得凭常识补齐。",
-            "",
             f"报告名称：{name}",
+            f"报告主旨：{theme}",
             f"报告类型：{self.TYPE_LABELS.get(type_, type_ or '未指定')}",
         ]
         if object_:
@@ -293,66 +286,30 @@ class GenerateReportTask(Task):
         if period:
             sections.append(f"分析时段：{period}")
         if content:
-            sections.append(f"用户要求：{content}")
-        if template_path:
-            sections.extend([
-                "",
-                f"报告模板文件路径：{template_path}",
-                "先用 io_read 读取该模板文件，再按其中的章节结构填充；"
-                "模板只提供结构，不提供事实。",
-            ])
-        elif template:
-            sections.extend([
-                "",
-                "报告模板（只提供章节结构和图表位置，模板中的事实、数值、人员不得作为证据使用）：",
-                "<template>",
-                template,
-                "</template>",
-            ])
-        sections.extend([
-            "",
-            "输出要求：直接输出完整的 Markdown 报告草稿正文；"
-            "事实必须来自本轮工具结果，数据缺失时写“资料不足”；"
-            "不要输出工具调用过程、内部推理或与报告无关的说明。",
-        ])
+            sections.append(f"内容要求：{content}")
+        sections.append(
+            "要求：围绕主旨检索知识库，事实和数据必须来自资料；"
+            "资料不足时写“资料不足”，不要用常识补齐。"
+        )
         return "\n".join(sections)
 
     async def _generate(
             self,
-            prompt: str,
-            authorization: str,
+            topic: str,
+            requirements: str,
+            template: str,
+            template_path: str,
             llm: str,
-            max_tokens: int,
-            recursion_limit: int,
-            thinking: bool,
     ) -> tuple[str, list[str]]:
-        chunks = []
-        tools = []
-        async for message in self.skill.chat(
-                skill=self.SKILL_NAME,
-                content=prompt,
-                authorization=authorization,
-                model=llm,
-                max_tokens=max_tokens,
-                recursion_limit=recursion_limit,
-                thinking=thinking,
-        ):
-            item = json.loads(message)
-            content = str(item.get("content") or "")
-            if str(item.get("status") or "") == "error":
-                raise RuntimeError(content or "生成报告失败")
-            if item.get("role") == "tool":
-                name = str(item.get("name") or "").strip()
-                if name and (not tools or tools[-1] != name):
-                    tools.append(name)
-                continue
-            if item.get("role") != "assistant":
-                continue
-            if item.get("thinking") is True:
-                continue
-            if content:
-                chunks.append(content)
-        return "".join(chunks), tools
+        from app.service.report.help import ReportGraph
+        graph = ReportGraph(state=self.state)
+        return await graph.generate(
+            topic=topic,
+            requirements=requirements,
+            template=template,
+            template_path=template_path,
+            model=llm,
+        )
 
     def run(
             self,
@@ -414,15 +371,13 @@ class GenerateReportTask(Task):
                     template_path = str(file_path.resolve())
             if not template and not template_path:
                 raise ValueError(f"报告模板没有正文: {template_id}")
-        prompt = self.build_prompt(
+        requirements = self.build_requirements(
             name=name,
             type_=type_,
             object_=object_,
             period=period,
             content=content,
             theme=theme,
-            template=template,
-            template_path=template_path,
         )
         self._log(
             task_id=task_id,
@@ -430,12 +385,11 @@ class GenerateReportTask(Task):
             remark="开始生成报告草稿",
         )
         text, tools = asyncio.run(self._generate(
-            prompt=prompt,
-            authorization=authorization,
+            topic=theme,
+            requirements=requirements,
+            template=template,
+            template_path=template_path,
             llm=llm,
-            max_tokens=max_tokens,
-            recursion_limit=recursion_limit,
-            thinking=thinking,
         ))
         self._log(
             task_id=task_id,
@@ -482,11 +436,20 @@ class GenerateReportTask(Task):
         file_path = self.report.make_report_path(
             report_id=report_id,
         )
+        reference = (
+            Path(self.state.public_dir).parent
+            / "asset"
+            / "report"
+            / "reference.docx"
+        )
         try:
             shared.file.parser.convert_markdown_to_docx(
                 markdown=text,
                 save_path=file_path,
+                reference=reference if reference.is_file() else None,
             )
+            from app.service.report.docx import apply_report_style
+            apply_report_style(file_path)
         except Exception:
             Path(file_path).unlink(missing_ok=True)
             raise

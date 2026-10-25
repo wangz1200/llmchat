@@ -81,6 +81,15 @@ class QueryFileListFromDao:
             name=FileTable.TABLE_NAME,
         )
         t_user = self.state.dao.table.get("user")
+        t_chunk = self.state.dao.table.get(
+            name=FileChunkTable.TABLE_NAME,
+        )
+        chunk_count = (
+            sa.select(sa.func.count())
+            .where(t_chunk.c.file_id == t_file.c.id)
+            .scalar_subquery()
+            .label("chunk_count")
+        )
         stmt = self.state.dao.select(
             t_file.c.id.label("file_id"),
             t_file.c.name.label("file_name"),
@@ -93,6 +102,7 @@ class QueryFileListFromDao:
             t_file.c.created_at.label("datetime"),
             sa.func.coalesce(t_user.c.id, 0).label("user_id"),
             sa.func.coalesce(t_user.c.name, "").label("user_name"),
+            chunk_count,
         ).select_from(
             t_file.outerjoin(
                 t_user,

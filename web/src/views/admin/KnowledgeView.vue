@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 
 import AppIcon from '@/components/AppIcon.vue'
 import BaseDrawer from '@/components/BaseDrawer.vue'
@@ -12,78 +12,110 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import { useToast } from '@/composables/useToast'
 import {
   chunksOf,
-  createFile,
-  deleteFile,
-  fileStats,
   files,
   parseFile,
   PARSE_STATUS,
-  syncFile,
-  syncFiles,
   VECTOR_STATUS,
 } from '@/mock/db'
+import {
+  deleteFile as deleteFileApi,
+  listFiles,
+  uploadFile as uploadFileApi,
+} from '@/api/file'
+import { createTask } from '@/api/task'
 import { formatBytes, formatDateTime, relativeTime } from '@/utils/format'
 
 const toast = useToast()
 
+function mapFile(row) {
+  const name = String(row.file_name || '')
+  const ext = String(row.file_ext || '').replace(/^\./, '').toLowerCase()
+  const base = ext && name.toLowerCase().endsWith(`.${ext}`)
+    ? name.slice(0, name.length - ext.length - 1)
+    : name
+  const chunks = Number(row.chunk_count || 0)
+  const time = Number(row.datetime || 0) * 1000
+  const extra = row.file_extra && typeof row.file_extra === 'object' ? row.file_extra : {}
+  return {
+    id: Number(row.file_id),
+    name,
+    base,
+    ext,
+    type: String(row.file_type || 'kb'),
+    size: Number(extra.size || 0),
+    chunks,
+    parseStatus: chunks > 0 ? 'parsed' : 'pending',
+    vectorStatus: chunks > 0 ? 'synced' : 'pending',
+    owner: String(row.user_name || ''),
+    md5: String(row.file_md5 || ''),
+    createdAt: time,
+    updatedAt: time,
+    remark: String(row.file_remark || ''),
+    wiki: '',
+  }
+}
+
 const keyword = ref('')
-const ext = ref('all')
-const status = ref('all')
 const page = ref(1)
 const pageSize = ref(10)
-const selected = ref([])
+const total = ref(0)
+const statsRows = ref([])
 
-const stats = computed(() => fileStats())
-
-const filtered = computed(() => {
-  const word = keyword.value.trim().toLowerCase()
-  return files.filter((item) => {
-    if (ext.value !== 'all' && item.ext !== ext.value) return false
-    if (status.value !== 'all' && item.parseStatus !== status.value) return false
-    if (!word) return true
-    return [item.name, item.owner].some((field) => String(field).toLowerCase().includes(word))
-  })
-})
-
-const pageItems = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return filtered.value.slice(start, start + pageSize.value)
-})
-
-const allSelected = computed(
-  () => pageItems.value.length > 0 && pageItems.value.every((item) => selected.value.includes(item.id))
-)
-
-watch([keyword, ext, status], () => {
-  page.value = 1
-})
-
-watch(pageSize, () => {
-  page.value = 1
-})
-
-watch(
-  () => filtered.value.length,
-  () => {
-    const max = Math.max(1, Math.ceil(filtered.value.length / pageSize.value))
-    if (page.value > max) page.value = max
-  }
-)
-
-function toggleAll() {
-  const ids = pageItems.value.map((item) => item.id)
-  if (allSelected.value) {
-    selected.value = selected.value.filter((id) => !ids.includes(id))
-  } else {
-    selected.value = [...new Set([...selected.value, ...ids])]
+async function loadFiles() {
+  try {
+    const data = await listFiles({
+      fileName: keyword.value.trim(),
+      pageNo: page.value,
+      pageSize: pageSize.value,
+    })
+    const rows = data?.list || []
+    files.splice(0, files.length, ...rows.map(mapFile))
+    total.value = Number(data?.total || 0)
+  } catch (error) {
+    toast.info(`文件列表加载失败：${error.message || '未知错误'}`)
   }
 }
 
-function toggleOne(id) {
-  selected.value = selected.value.includes(id)
-    ? selected.value.filter((item) => item !== id)
-    : [...selected.value, id]
+async function loadStats() {
+  try {
+    const data = await listFiles({ pageNo: 1, pageSize: 1000 })
+    statsRows.value = (data?.list || []).map(mapFile)
+  } catch {
+    statsRows.value = []
+  }
 }
+
+onMounted(async () => {
+  await Promise.all([loadFiles(), loadStats()])
+})
+
+const stats = computed(() => {
+  const rows = statsRows.value
+  const parsed = rows.filter((item) => item.parseStatus === 'parsed').length
+  const chunks = rows.reduce((sum, item) => sum + (Number(item.chunks) || 0), 0)
+  const size = rows.reduce((sum, item) => sum + (Number(item.size) || 0), 0)
+  const synced = rows.filter((item) => item.vectorStatus === 'synced').length
+  const totalCount = total.value || rows.length
+  return {
+    total: totalCount,
+    parsed,
+    chunks,
+    size,
+    pending: Math.max(0, totalCount - parsed),
+    synced,
+  }
+})
+
+const pageItems = computed(() => files)
+
+watch(keyword, () => {
+  page.value = 1
+  loadFiles()
+})
+
+watch([page, pageSize], () => {
+  loadFiles()
+})
 
 /* ---------------- 行内操作 ---------------- */
 
@@ -105,23 +137,25 @@ async function doParse(file) {
 async function doSync(file) {
   syncingId.value = file.id
   try {
-    await syncFile(file.id)
-    toast.success('已创建向量同步任务，可在任务管理中查看进度')
+    await createTask({
+      name: `同步：${file.name}`,
+      type: 'file.sync',
+      data: {
+        file_id: file.id,
+        llm: 'qwen3_5-122b-a10b-ali',
+        vlm: 'qwen3_5-122b-a10b-ali-vlm',
+        vector: 'kb',
+        rebuild: false,
+        chunk_size: 3000,
+        type_: ['file.wiki', 'file.text'],
+      },
+      remark: '知识管理列表手动触发',
+    })
+    toast.success('已创建同步任务，可在任务管理中查看进度')
   } catch (error) {
-    toast.error(error.message || '同步失败')
+    toast.error(error.message || '创建同步任务失败')
   } finally {
     syncingId.value = 0
-  }
-}
-
-async function doBatchSync() {
-  if (!selected.value.length) return
-  try {
-    await syncFiles(selected.value)
-    toast.success(`已为 ${selected.value.length} 个文档创建同步任务`)
-    selected.value = []
-  } catch (error) {
-    toast.error(error.message || '批量同步失败')
   }
 }
 
@@ -138,11 +172,11 @@ async function doDelete() {
   if (!deleteTarget.value) return
   deleting.value = true
   try {
-    await deleteFile(deleteTarget.value.id)
+    await deleteFileApi(deleteTarget.value.id)
     if (detailOpen.value && current.value?.id === deleteTarget.value.id) detailOpen.value = false
-    selected.value = selected.value.filter((id) => id !== deleteTarget.value.id)
     toast.success('文档已删除')
     confirmOpen.value = false
+    await Promise.all([loadFiles(), loadStats()])
   } catch (error) {
     toast.error(error.message || '删除失败')
   } finally {
@@ -168,10 +202,12 @@ const uploadOpen = ref(false)
 const uploadInput = ref(null)
 const dragOver = ref(false)
 const uploading = ref(false)
+const selectedFile = ref(null)
 const upload = reactive({ name: '', ext: '', size: 0, type: 'kb', remark: '', progress: 0 })
 
 function openUpload() {
   Object.assign(upload, { name: '', ext: '', size: 0, type: 'kb', remark: '', progress: 0 })
+  selectedFile.value = null
   dragOver.value = false
   uploadOpen.value = true
 }
@@ -183,6 +219,7 @@ function pickFile(files_) {
     toast.error('单个文件不能超过 50 MB')
     return
   }
+  selectedFile.value = file
   upload.name = file.name
   upload.size = file.size
   upload.ext = (file.name.split('.').pop() || '').toLowerCase()
@@ -195,7 +232,7 @@ function onDrop(event) {
 }
 
 async function doUpload() {
-  if (!upload.name.trim()) {
+  if (!selectedFile.value) {
     toast.error('请先选择文件')
     return
   }
@@ -205,18 +242,20 @@ async function doUpload() {
     if (upload.progress < 92) upload.progress = Math.min(92, upload.progress + Math.random() * 14)
   }, 140)
   try {
-    await createFile({
-      name: upload.name.trim(),
-      ext: upload.ext,
-      size: upload.size,
+    const baseName = upload.name
+      .trim()
+      .replace(/\.(pdf|docx?|xlsx?|pptx?|md|txt|csv|html?)$/i, '')
+    await uploadFileApi({
+      file: selectedFile.value,
+      name: baseName,
       type: upload.type,
       remark: upload.remark.trim(),
     })
     clearInterval(timer)
     upload.progress = 100
-    await new Promise((resolve) => setTimeout(resolve, 320))
-    toast.success('文档上传成功，等待解析')
+    toast.success('文档上传成功，可点击“同步”解析并向量化')
     uploadOpen.value = false
+    await Promise.all([loadFiles(), loadStats()])
   } catch (error) {
     clearInterval(timer)
     toast.error(error.message || '上传失败')
@@ -225,7 +264,8 @@ async function doUpload() {
   }
 }
 
-function refresh() {
+async function refresh() {
+  await Promise.all([loadFiles(), loadStats()])
   toast.info('已刷新文档列表')
 }
 </script>
@@ -267,126 +307,66 @@ function refresh() {
       <div class="toolbar">
         <div class="input-wrap">
           <AppIcon class="input-icon" name="search" :size="15" />
-          <input v-model="keyword" class="input search-input" type="search" placeholder="搜索文档名 / 上传人" />
+          <input v-model="keyword" class="input search-input" type="search" placeholder="搜索文档名" />
         </div>
-        <select v-model="ext" class="select filter-select" aria-label="按格式筛选">
-          <option value="all">全部格式</option>
-          <option value="pdf">PDF</option>
-          <option value="docx">Word</option>
-          <option value="xlsx">Excel</option>
-          <option value="md">Markdown</option>
-          <option value="txt">TXT</option>
-          <option value="csv">CSV</option>
-        </select>
-        <select v-model="status" class="select filter-select" aria-label="按解析状态筛选">
-          <option value="all">全部状态</option>
-          <option value="parsed">已解析</option>
-          <option value="parsing">解析中</option>
-          <option value="pending">待解析</option>
-          <option value="failed">解析失败</option>
-        </select>
-
-        <template v-if="selected.length">
-          <span class="selection-tip">已选 {{ selected.length }} 项</span>
-          <button class="btn btn-accent btn-sm" type="button" @click="doBatchSync">
-            <AppIcon name="refresh" :size="14" />
-            批量同步
-          </button>
-          <button class="btn btn-quiet btn-sm" type="button" @click="selected = []">取消选择</button>
-        </template>
-
         <span class="spacer"></span>
-        <span class="toolbar-count">共 {{ filtered.length }} 份文档</span>
+        <span class="toolbar-count">共 {{ total }} 份文档</span>
       </div>
 
       <div class="table-wrap">
-        <table class="data-table">
+        <table class="data-table knowledge-table">
           <thead>
             <tr>
-              <th class="col-check">
-                <input class="checkbox" type="checkbox" :checked="allSelected" aria-label="全选" @change="toggleAll" />
-              </th>
-              <th>文档</th>
-              <th class="hide-sm">类别</th>
-              <th class="num">片段</th>
-              <th>解析</th>
-              <th>向量</th>
-              <th class="num hide-sm">大小</th>
-              <th class="hide-sm">上传人</th>
-              <th class="hide-sm">更新时间</th>
+              <th>名称</th>
+              <th class="hide-sm">创建者</th>
+              <th class="col-time">创建时间</th>
               <th class="col-actions">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="file in pageItems" :key="file.id">
-              <td class="col-check">
-                <input
-                  class="checkbox"
-                  type="checkbox"
-                  :checked="selected.includes(file.id)"
-                  :aria-label="`选择 ${file.name}`"
-                  @change="toggleOne(file.id)"
-                />
-              </td>
               <td>
-                <div class="cell-file">
-                  <span class="file-mark" :class="file.ext">{{ file.ext }}</span>
-                  <div class="cell-stack">
-                    <button class="file-name" type="button" @click="openDetail(file)">{{ file.name }}</button>
-                    <span class="cell-sub mono">#{{ file.id }} · {{ file.md5.slice(0, 8) }}</span>
-                  </div>
+                <div class="file-cell">
+                  <span class="file-badge" :class="file.ext">{{ (file.ext || 'doc').toUpperCase() }}</span>
+                  <button class="file-name" type="button" :title="file.name" @click="openDetail(file)">
+                    {{ file.name }}
+                  </button>
                 </div>
               </td>
               <td class="hide-sm">
-                <StatusBadge :tone="file.type === 'kb' ? 'teal' : 'gray'" :dot="false">
-                  {{ file.type === 'kb' ? '知识库' : '对话附件' }}
-                </StatusBadge>
+                <span class="owner-cell">
+                  <span class="owner-avatar">{{ (file.owner || '?').slice(0, 1) }}</span>
+                  <span class="owner-name">{{ file.owner || '—' }}</span>
+                </span>
               </td>
-              <td class="num">{{ file.chunks || '—' }}</td>
-              <td>
-                <StatusBadge :tone="PARSE_STATUS[file.parseStatus].tone">
-                  {{ PARSE_STATUS[file.parseStatus].label }}
-                </StatusBadge>
-              </td>
-              <td>
-                <StatusBadge :tone="VECTOR_STATUS[file.vectorStatus].tone">
-                  {{ VECTOR_STATUS[file.vectorStatus].label }}
-                </StatusBadge>
-              </td>
-              <td class="num muted hide-sm">{{ formatBytes(file.size) }}</td>
-              <td class="muted hide-sm">{{ file.owner }}</td>
-              <td class="muted hide-sm" :title="formatDateTime(file.updatedAt)">{{ relativeTime(file.updatedAt) }}</td>
+              <td class="col-time muted">{{ formatDateTime(file.createdAt) }}</td>
               <td class="col-actions">
                 <div class="row-actions">
                   <button
-                    class="icon-btn"
+                    class="row-btn"
+                    :class="{ syncing: syncingId === file.id }"
                     type="button"
-                    title="解析文档"
-                    :disabled="parsingId === file.id"
-                    @click="doParse(file)"
-                  >
-                    <AppIcon name="play" :size="14" />
-                  </button>
-                  <button
-                    class="icon-btn"
-                    type="button"
-                    title="同步向量"
+                    :title="syncingId === file.id ? '同步中…' : '同步向量'"
+                    :aria-label="`同步 ${file.name}`"
                     :disabled="syncingId === file.id"
                     @click="doSync(file)"
                   >
-                    <AppIcon name="refresh" :size="14" />
+                    <AppIcon name="refresh" :size="15" />
                   </button>
-                  <button class="icon-btn" type="button" title="查看详情" @click="openDetail(file)">
-                    <AppIcon name="eye" :size="15" />
-                  </button>
-                  <button class="icon-btn danger" type="button" title="删除" @click="openDelete(file)">
+                  <button
+                    class="row-btn danger"
+                    type="button"
+                    title="删除文档"
+                    :aria-label="`删除 ${file.name}`"
+                    @click="openDelete(file)"
+                  >
                     <AppIcon name="trash" :size="15" />
                   </button>
                 </div>
               </td>
             </tr>
             <tr v-if="!pageItems.length">
-              <td colspan="10">
+              <td colspan="4">
                 <EmptyState title="没有找到文档" desc="调整筛选条件，或上传一份新的业务文档。" icon="folder">
                   <button class="btn btn-ghost btn-sm" type="button" @click="openUpload">上传文档</button>
                 </EmptyState>
@@ -396,7 +376,7 @@ function refresh() {
         </table>
       </div>
 
-      <PaginationBar v-model:page="page" v-model:page-size="pageSize" :total="filtered.length" />
+      <PaginationBar v-model:page="page" v-model:page-size="pageSize" :total="total" />
     </div>
 
     <!-- 上传 -->
@@ -522,7 +502,7 @@ function refresh() {
       </template>
 
       <template #footer>
-        <button class="btn btn-quiet btn-sm" type="button" @click="toast.info('演示模式暂不支持下载')">
+        <button class="btn btn-quiet btn-sm" type="button" @click="toast.info('下载功能待接入')">
           <AppIcon name="download" :size="14" />
           下载
         </button>
@@ -552,6 +532,177 @@ function refresh() {
 <style scoped>
 .knowledge-card {
   margin-top: 16px;
+  overflow: hidden;
+  border-radius: 16px;
+  box-shadow: 0 14px 34px rgba(23, 43, 77, 0.06);
+}
+
+.knowledge-card .toolbar {
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #ffffff 0%, #fbfcfe 100%);
+}
+
+.knowledge-table thead th {
+  padding: 8px 16px;
+  background: #f7f9fc;
+  color: var(--ink-400);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.knowledge-table tbody td {
+  padding: 7px 16px;
+  vertical-align: middle;
+  border-bottom: 1px dashed #e8eef7;
+}
+
+.knowledge-table tbody tr {
+  transition: background 0.16s ease;
+}
+
+.knowledge-table tbody tr:hover {
+  background: #f7faff;
+}
+
+.knowledge-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.col-time {
+  width: 176px;
+  text-align: left;
+}
+
+.col-actions {
+  width: 112px;
+}
+
+.file-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.file-badge {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #8aa4c8, #5f7ea8);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.file-badge.docx {
+  background: linear-gradient(135deg, #5b8def, #3564c7);
+}
+
+.file-badge.pdf {
+  background: linear-gradient(135deg, #f07575, #d64545);
+}
+
+.file-badge.xlsx {
+  background: linear-gradient(135deg, #4cbf8b, #2b9c69);
+}
+
+.file-badge.pptx {
+  background: linear-gradient(135deg, #f0a35e, #d97d2b);
+}
+
+.file-badge.md,
+.file-badge.txt {
+  background: linear-gradient(135deg, #8b9bb4, #66788f);
+}
+
+.file-name {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--ink-800);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-name:hover {
+  color: #2f6fd0;
+}
+
+.owner-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.owner-avatar {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #e6efff, #cfdefa);
+  color: #3b5bdb;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.owner-name {
+  color: var(--ink-500);
+}
+
+.row-actions {
+  display: flex;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.row-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-400);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.row-btn:hover:not(:disabled) {
+  background: #eef4ff;
+  color: #2f6fd0;
+}
+
+.row-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.row-btn.danger:hover {
+  background: #fdf1f1;
+  color: #d64545;
+}
+
+.row-btn.syncing svg {
+  animation: row-spin 0.9s linear infinite;
+}
+
+@keyframes row-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .filter-select {

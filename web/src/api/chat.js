@@ -1,0 +1,254 @@
+/**
+ * 问答接口（SSE）。
+ *
+ * 后端事件格式见 doc/chat问答接口.md：
+ *   data: {"id":"…","role":"assistant","content":"…","thinking":false}
+ *   data: {"id":"…","role":"assistant","content":"…","thinking":true}
+ *   data: {"id":"…","role":"tool","name":"query","content":"…","status":"running"}
+ *   data: {"id":"…","role":"reference","content":"[{\"name\":…,\"snippet\":…,\"score\":…}]"}
+ *   data: {"id":"","role":"assistant","content":"","thinking":false,"status":"finished"}
+ *
+ * 这里把后端帧转换成页面使用的语义事件：
+ *   thinking-start / thinking / thinking-end / tool / reference / content / done
+ */
+import { API_BASE } from './http'
+import { getToken } from '@/utils/auth'
+
+export const models = [
+  { value: 'qwen3_5-122b-a10b-ali', label: 'Qwen3.5 122B', desc: '长文档理解' },
+  { value: 'deepseek-flash', label: 'DeepSeek Flash', desc: '低延迟问答' },
+]
+
+const MODEL_ALIAS = {
+  gxllm: 'qwen3_5-122b-a10b-ali',
+  llm: 'qwen3_5-122b-a10b-ali',
+  'deepseek-reasoner': 'deepseek-flash',
+}
+
+export function resolveModel(value) {
+  return MODEL_ALIAS[value] || value || 'qwen3_5-122b-a10b-ali'
+}
+
+export async function newSessionId() {
+  const token = getToken()
+  const response = await fetch(`${API_BASE}/chat/session/id`, {
+    headers: token
+      ? { Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}` }
+      : {},
+  })
+  if (!response.ok) {
+    throw new Error(`获取会话 ID 失败（HTTP ${response.status}）`)
+  }
+  const data = await response.json()
+  if (data && typeof data.code === 'number' && data.code !== 0) {
+    throw new Error(data.msg || '获取会话 ID 失败')
+  }
+  return Number(data?.data?.sid || 0)
+}
+
+async function requestJSON(path, options = {}) {
+  const token = getToken()
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token
+        ? { Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}` }
+        : {}),
+      ...(options.headers || {}),
+    },
+  })
+  let data = null
+  try {
+    data = await response.json()
+  } catch {
+    /* 非 JSON 响应 */
+  }
+  if (!response.ok) {
+    throw new Error(data?.detail || `请求失败（HTTP ${response.status}）`)
+  }
+  if (data && typeof data.code === 'number' && data.code !== 0) {
+    throw new Error(data.msg || '请求失败')
+  }
+  return data?.data ?? data
+}
+
+export function listSessions(pageNo = 1, pageSize = 50) {
+  return requestJSON(
+    `/chat/session/list?page_no=${pageNo}&page_size=${pageSize}`,
+  )
+}
+
+export function listLogs(sessionId) {
+  return requestJSON(`/chat/log?session_id=${numericSession(sessionId)}`)
+}
+
+export function deleteSession(sessionId) {
+  return requestJSON(
+    `/chat/session?session_id=${numericSession(sessionId)}`,
+    { method: 'DELETE' },
+  )
+}
+
+/**
+ * 后端 chat_log.session_id 是 bigint，前端本地会话 id 可能是字符串。
+ * 数字字符串直接用；其它字符串做一个稳定哈希，保证同一会话 id 不变。
+ */
+export function numericSession(id) {
+  if (typeof id === 'number' && Number.isFinite(id)) return Math.trunc(id)
+  const text = String(id || '').trim()
+  if (!text) return 0
+  if (/^\d+$/.test(text)) return Number(text)
+  let hash = 0
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash * 31 + text.charCodeAt(index)) % 9007199254740000
+  }
+  return hash
+}
+
+function parseReferences(content) {
+  const text = String(content || '').trim()
+  if (!text) return []
+  try {
+    const data = JSON.parse(text)
+    if (Array.isArray(data)) {
+      return data
+        .filter((item) => item && item.name)
+        .map((item) => ({
+          name: String(item.name),
+          snippet: String(item.snippet || ''),
+          score: Number(item.score || 0),
+        }))
+    }
+  } catch {
+    /* 兼容纯文件名列表 */
+  }
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((name) => ({ name, snippet: '', score: 0 }))
+}
+
+export async function* streamChat({
+  prompt,
+  model,
+  useKb = true,
+  deepThinking = false,
+  score = 0.3,
+  sessionId = 0,
+  signal,
+} = {}) {
+  const controller = new AbortController()
+  const timer = setInterval(() => {
+    if (signal?.cancelled) controller.abort()
+  }, 100)
+  let thinkingOpen = false
+
+  try {
+    const token = getToken()
+    const response = await fetch(`${API_BASE}/chat/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(token
+          ? { Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}` }
+          : {}),
+      },
+      body: JSON.stringify({
+        content: prompt,
+        session_id: numericSession(sessionId),
+        model: resolveModel(model),
+        kb: Boolean(useKb),
+        thinking: Boolean(deepThinking),
+        score: Number(score) || 0,
+        messages: null,
+        db: null,
+      }),
+      signal: controller.signal,
+    })
+
+    if (!response.ok) {
+      let message = `请求失败（HTTP ${response.status}）`
+      try {
+        const data = await response.json()
+        message = data.detail || data.msg || message
+      } catch {
+        /* 非 JSON 响应 */
+      }
+      throw new Error(message)
+    }
+    if (!response.body) {
+      throw new Error('当前浏览器不支持流式响应')
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+
+    const handle = (payload) => {
+      const events = []
+      if (!payload || payload === '[DONE]') return events
+      let item
+      try {
+        item = JSON.parse(payload)
+      } catch {
+        return events
+      }
+      const role = String(item.role || '')
+      if (role === 'assistant') {
+        const text = String(item.content || '')
+        if (text) {
+          if (item.thinking) {
+            if (!thinkingOpen) {
+              thinkingOpen = true
+              events.push({ type: 'thinking-start' })
+            }
+            events.push({ type: 'thinking', text })
+          } else {
+            if (thinkingOpen) {
+              thinkingOpen = false
+              events.push({ type: 'thinking-end' })
+            }
+            events.push({ type: 'content', text })
+          }
+        }
+      } else if (role === 'tool') {
+        events.push({
+          type: 'tool',
+          name: item.name || 'tool',
+          detail: item.content || '',
+          status: item.status === 'running' ? 'running' : 'done',
+        })
+      } else if (role === 'reference') {
+        const refs = parseReferences(item.content)
+        if (refs.length) events.push({ type: 'reference', refs })
+      }
+      return events
+    }
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let index = buffer.search(/\r?\n\r?\n/)
+      while (index >= 0) {
+        const block = buffer.slice(0, index)
+        const rest = buffer.slice(index)
+        const separator = rest.match(/^\r?\n\r?\n/)[0]
+        buffer = buffer.slice(index + separator.length)
+        for (const line of block.split(/\r?\n/)) {
+          if (!line.startsWith('data:')) continue
+          for (const event of handle(line.slice(5).trim())) yield event
+        }
+        index = buffer.search(/\r?\n\r?\n/)
+      }
+    }
+
+    if (thinkingOpen) yield { type: 'thinking-end' }
+    yield { type: 'done' }
+  } finally {
+    clearInterval(timer)
+  }
+}

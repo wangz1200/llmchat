@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
@@ -8,8 +8,15 @@ import EmptyState from '@/components/EmptyState.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useToast } from '@/composables/useToast'
-import { createSession, deleteSession, sessions, touchSession } from '@/mock/db'
-import { models, streamChat } from '@/mock/chat'
+import { createSession, deleteSession as deleteSessionLocal, sessions, touchSession } from '@/mock/db'
+import {
+  deleteSession as deleteSessionApi,
+  listLogs,
+  listSessions,
+  models,
+  newSessionId,
+  streamChat,
+} from '@/api/chat'
 import { currentUser } from '@/utils/auth'
 import { formatTime, truncate } from '@/utils/format'
 import { plainText, renderMarkdown } from '@/utils/markdown'
@@ -23,9 +30,9 @@ const activeSession = computed(() => sessions.find((item) => item.id === activeI
 const messages = computed(() => activeSession.value?.messages || [])
 
 const input = ref('')
-const model = ref(activeSession.value?.model || 'gxllm')
+const model = ref(activeSession.value?.model || 'qwen3_5-122b-a10b-ali')
 const useKb = ref(true)
-const deepThinking = ref(true)
+const deepThinking = ref(false)
 const score = ref(0.3)
 const streaming = ref(false)
 const signal = ref(null)
@@ -42,6 +49,20 @@ const canSend = computed(() => input.value.trim().length > 0 && !streaming.value
 const lastAssistantId = computed(() => {
   const last = [...messages.value].reverse().find((item) => item.role === 'assistant')
   return last?.id || ''
+})
+
+const refsOpen = ref(true)
+const refsMessage = computed(() => {
+  const list = messages.value
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const item = list[index]
+    if (item.role === 'assistant' && item.refs?.length) return item
+  }
+  return null
+})
+const refs = computed(() => refsMessage.value?.refs || [])
+watch(refs, (value) => {
+  if (value.length) refsOpen.value = true
 })
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
@@ -85,22 +106,99 @@ function previewOf(session) {
 
 /* ---------------- 会话操作 ---------------- */
 
-function openSession(session) {
+async function openSession(session) {
   if (streaming.value) {
     toast.info('请先停止当前回答')
     return
   }
   activeId.value = session.id
-  model.value = session.model || 'gxllm'
+  model.value = session.model || 'qwen3_5-122b-a10b-ali'
   sidebarOpen.value = false
+  await loadHistory(session)
 }
 
-function newChat() {
+async function createRemoteSession() {
+  let sid = 0
+  try {
+    sid = await newSessionId()
+  } catch {
+    sid = 0
+  }
+  const session = createSession('新的对话', sid)
+  session.loaded = true
+  return session
+}
+
+function toMessage(row) {
+  const role = String(row.role || '')
+  if (role !== 'user' && role !== 'assistant') return null
+  const extra = row.extra || {}
+  const createdAt = Number(row.datetime || 0) * 1000
+  const id = `log-${row.log_id}`
+  if (role === 'user') {
+    return { id, role: 'user', content: String(row.content || ''), createdAt }
+  }
+  const refs = Array.isArray(extra.references)
+    ? extra.references
+        .filter(Boolean)
+        .map((name) => ({ name: String(name), snippet: '', score: 0 }))
+    : []
+  const calls = Array.isArray(extra.tools?.calls) ? extra.tools.calls : []
+  return {
+    id,
+    role: 'assistant',
+    content: String(row.content || ''),
+    thinking: '',
+    thinkingOpen: false,
+    tools: calls.map((item) => ({
+      name: String(item.name || 'tool'),
+      detail: '',
+      status: 'done',
+    })),
+    refs,
+    createdAt,
+    status: 'done',
+  }
+}
+
+async function loadHistory(session) {
+  if (!session || session.loaded) return
+  try {
+    const data = await listLogs(session.id)
+    const rows = data?.list || []
+    session.messages = rows.map(toMessage).filter(Boolean)
+  } catch {
+    session.messages = []
+  }
+  session.loaded = true
+}
+
+async function loadSessions() {
+  try {
+    const data = await listSessions()
+    const rows = data?.list || []
+    const mapped = rows.map((row) => ({
+      id: Number(row.session_id),
+      title: String(row.session_name || '新的对话'),
+      model: 'qwen3_5-122b-a10b-ali',
+      updatedAt: Number(row.datetime || 0) * 1000,
+      messages: [],
+      loaded: false,
+    }))
+    sessions.splice(0, sessions.length, ...mapped)
+    activeId.value = sessions[0]?.id || 0
+    if (sessions[0]) await openSession(sessions[0])
+  } catch (error) {
+    toast.info(`会话列表加载失败：${error.message || '未知错误'}`)
+  }
+}
+
+async function newChat() {
   if (streaming.value) {
     toast.info('请先停止当前回答')
     return
   }
-  const session = createSession()
+  const session = await createRemoteSession()
   activeId.value = session.id
   model.value = session.model
   sidebarOpen.value = false
@@ -115,7 +213,12 @@ function askDelete(session) {
 async function doDelete() {
   const target = deleteTarget.value
   if (!target) return
-  await deleteSession(target.id)
+  try {
+    await deleteSessionApi(target.id)
+  } catch {
+    /* 后端删除失败也继续清理本地列表 */
+  }
+  await deleteSessionLocal(target.id)
   if (activeId.value === target.id) {
     activeId.value = sessions[0]?.id || 0
   }
@@ -142,6 +245,11 @@ function applyEvent(event, reply) {
       break
     case 'thinking':
       reply.thinking += event.text
+      nextTick(() => {
+        const nodes = listRef.value?.querySelectorAll('.thinking-body')
+        const body = nodes?.[nodes.length - 1]
+        if (body) body.scrollTop = body.scrollHeight
+      })
       break
     case 'thinking-end':
       break
@@ -175,8 +283,11 @@ async function sendMessage(override, options = {}) {
 
   let session = activeSession.value
   if (!session) {
-    session = createSession()
-    activeId.value = session.id
+    const created = await createRemoteSession()
+    activeId.value = created.id
+    // createSession 返回的是原始对象；这里要拿 reactive 数组里的代理，
+    // 否则后续流式更新不会触发视图刷新（只有新建的会话会复现）。
+    session = activeSession.value || created
   }
 
   if (options.withUser !== false) {
@@ -216,6 +327,8 @@ async function sendMessage(override, options = {}) {
       model: model.value,
       useKb: useKb.value,
       deepThinking: deepThinking.value,
+      score: score.value,
+      sessionId: session.id,
       signal: signal.value,
     })
     for await (const event of stream) {
@@ -295,12 +408,16 @@ function handleKeydown(event) {
 
 watch(activeId, () => {
   const session = activeSession.value
-  if (session) model.value = session.model || 'gxllm'
+  if (session) model.value = session.model || 'qwen3_5-122b-a10b-ali'
   scrollToBottom(true)
 })
 
 watch(model, (value) => {
   if (activeSession.value) activeSession.value.model = value
+})
+
+onMounted(() => {
+  loadSessions()
 })
 
 onBeforeUnmount(() => {
@@ -394,10 +511,20 @@ onBeforeUnmount(() => {
             <h1>{{ activeSession?.title || '新的对话' }}</h1>
             <div class="chat-sub">
               <span class="dot-live"></span>
-              演示数据 · {{ models.find((item) => item.value === model)?.label || model }}
+              在线接口 · {{ models.find((item) => item.value === model)?.label || model }}
             </div>
           </div>
         </div>
+        <button
+          v-if="refs.length"
+          class="icon-btn refs-toggle"
+          type="button"
+          :title="refsOpen ? '收起引用' : '查看引用'"
+          @click="refsOpen = !refsOpen"
+        >
+          <AppIcon name="link" :size="15" />
+          <span class="refs-count">{{ refs.length }}</span>
+        </button>
       </header>
 
       <div ref="listRef" class="chat-scroll" :class="{ empty: !hasMessages }">
@@ -468,23 +595,6 @@ onBeforeUnmount(() => {
 
                 <div class="markdown-body" v-html="renderMarkdown(message.content)"></div>
                 <span v-if="message.status === 'streaming' && message.id === lastAssistantId" class="typing-caret"></span>
-
-                <div v-if="message.refs?.length" class="refs">
-                  <div class="refs-head">
-                    <AppIcon name="link" :size="13" />
-                    引用来源 · {{ message.refs.length }} 个片段
-                  </div>
-                  <div class="refs-list">
-                    <article v-for="(ref, index) in message.refs" :key="`${ref.name}-${index}`" class="ref-card">
-                      <div class="ref-top">
-                        <span class="ref-index">{{ index + 1 }}</span>
-                        <span class="ref-name">{{ ref.name }}</span>
-                        <span class="ref-score">{{ Math.round((ref.score || 0) * 100) }}%</span>
-                      </div>
-                      <p class="ref-snippet">{{ ref.snippet }}</p>
-                    </article>
-                  </div>
-                </div>
 
                 <div class="message-actions">
                   <button class="action-btn" type="button" @click="copyMessage(message)">
@@ -587,9 +697,31 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-        <p class="composer-tip">演示模式：回答由本地模拟数据生成，未连接后端服务。</p>
+        <p class="composer-tip">回答来自知识库检索，引用来源见右侧面板。</p>
       </footer>
     </section>
+
+    <aside v-if="refsOpen && refs.length" class="chat-refs">
+      <header class="chat-refs-head">
+        <div>
+          <p class="chat-refs-title">引用来源</p>
+          <p class="chat-refs-sub">{{ refs.length }} 个片段 · 来自最新一轮回答</p>
+        </div>
+        <button class="icon-btn" type="button" title="收起引用" @click="refsOpen = false">
+          <AppIcon name="close" :size="15" />
+        </button>
+      </header>
+      <div class="chat-refs-list">
+        <article v-for="(ref, index) in refs" :key="`${ref.name}-${index}`" class="ref-card">
+          <div class="ref-top">
+            <span class="ref-index">{{ index + 1 }}</span>
+            <span class="ref-name">{{ ref.name }}</span>
+            <span class="ref-score">{{ Math.round((ref.score || 0) * 100) }}%</span>
+          </div>
+          <p class="ref-snippet">{{ ref.snippet || '未返回摘要' }}</p>
+        </article>
+      </div>
+    </aside>
 
     <ConfirmDialog
       v-model:open="confirmOpen"
@@ -1179,13 +1311,17 @@ onBeforeUnmount(() => {
 }
 
 .thinking-body {
+  height: 200px;
   margin: 8px 0 0;
-  padding: 0;
+  padding: 0 4px 0 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   color: var(--ink-400);
   font-family: var(--font-sans);
   font-size: 11.5px;
   line-height: 1.8;
   white-space: pre-wrap;
+  scrollbar-gutter: stable;
 }
 
 /* 工具调用 */
@@ -1604,4 +1740,70 @@ onBeforeUnmount(() => {
     font-size: 21px;
   }
 }
+
+/* ---------- 引用侧栏 ---------- */
+.chat-refs {
+  display: flex;
+  width: 320px;
+  flex: 0 0 320px;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.chat-refs-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px 16px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat-refs-title {
+  margin: 0;
+  color: var(--ink-700);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.chat-refs-sub {
+  margin: 3px 0 0;
+  color: var(--ink-400);
+  font-size: 11px;
+}
+
+.chat-refs-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.chat-refs .ref-card {
+  background: var(--bg);
+}
+
+.refs-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.refs-count {
+  color: var(--ink-500);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+@media (max-width: 1100px) {
+  .chat-refs {
+    display: none;
+  }
+}
+
 </style>

@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import fastapi as fa
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app import shared
@@ -437,6 +438,50 @@ def delete_report_req(
     return res
 
 
+async def download_report_req(
+        report_id: str | int,
+):
+    """下载报告生成任务产出的 Word 文档。"""
+    try:
+        rows = report_service.store.query_report_from_dao(
+            report_id=report_id,
+        )
+        if not rows:
+            raise fa.HTTPException(
+                status_code=fa.status.HTTP_404_NOT_FOUND,
+                detail="报告不存在",
+            )
+        row = rows[0]
+        relative = str(row.get("report_path") or "").strip()
+        if not relative:
+            raise fa.HTTPException(
+                status_code=fa.status.HTTP_404_NOT_FOUND,
+                detail="报告尚未生成 Word 文档",
+            )
+        file_path = report_service.state.public_dir.parent / relative
+        if not file_path.is_file():
+            raise fa.HTTPException(
+                status_code=fa.status.HTTP_404_NOT_FOUND,
+                detail=f"报告文件不存在: {relative}",
+            )
+        name = str(row.get("report_name") or "报告").strip() or "报告"
+        return FileResponse(
+            path=file_path,
+            filename=f"{name}.docx",
+            media_type=(
+                "application/vnd.openxmlformats-officedocument"
+                ".wordprocessingml.document"
+            ),
+        )
+    except fa.HTTPException:
+        raise
+    except Exception as ex:
+        raise fa.HTTPException(
+            status_code=fa.status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(ex),
+        ) from ex
+
+
 def init(
         app: fa.FastAPI
 ) -> None:
@@ -501,6 +546,11 @@ def init(
         path="",
         endpoint=delete_report_req,
         methods=["DELETE"],
+    )
+    router.add_api_route(
+        path="/download",
+        endpoint=download_report_req,
+        methods=["GET"],
     )
     app.include_router(
         router=router,

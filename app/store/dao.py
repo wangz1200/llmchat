@@ -111,6 +111,7 @@ class ChatSessionTable(TableSchema):
             sa.Column("id", sa.BIGINT, nullable=False, comment="会话ID"),
             sa.Column("name", sa.VARCHAR(128), nullable=False, default=0, comment="对话名称"),
             sa.Column("remark", sa.VARCHAR(512), nullable=False, default="", comment="备注"),
+            sa.Column("summary", sa.TEXT, nullable=False, default="", comment="当前会话最新的对话汇总"),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
             sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳"),
             sa.PrimaryKeyConstraint("id"),

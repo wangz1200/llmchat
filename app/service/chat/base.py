@@ -26,6 +26,7 @@ class QueryChatSessionFromDao:
             t_session.c.id.label("session_id"),
             t_session.c.name.label("session_name"),
             t_session.c.remark.label("session_remark"),
+            t_session.c.summary.label("session_summary"),
             t_session.c.created_by.label("user_id"),
             t_session.c.created_at.label("datetime"),
         )
@@ -72,6 +73,7 @@ class QueryChatSessionListFromDao:
             t_session.c.id.label("session_id"),
             t_session.c.name.label("session_name"),
             t_session.c.remark.label("session_remark"),
+            t_session.c.summary.label("session_summary"),
             t_session.c.created_by.label("user_id"),
             t_session.c.created_at.label("datetime"),
         )
@@ -249,6 +251,7 @@ class QueryChatLogFromDao:
             log_id: str | int | list[str | int] | None = None,
             session_id: str | int | list[str | int] | None = None,
             user_id: str | int | list[str | int] | None = None,
+            roles: list[str] | None = None,
             tx: sa.Connection | None = None,
     ) -> list[dict]:
         t_log = self.state.dao.table.get(ChatLogTable.TABLE_NAME)
@@ -275,6 +278,8 @@ class QueryChatLogFromDao:
         if user_id:
             v_ = shared.util.list_(user_id)
             conditions.append(t_log.c.created_by.in_(v_))
+        if roles:
+            conditions.append(t_log.c.role.in_(roles))
         if not conditions:
             raise Exception("查询参数不能为空")
         stmt = stmt.where(*conditions)

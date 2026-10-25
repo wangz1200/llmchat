@@ -1,11 +1,8 @@
 /**
- * 后端接口占位。
+ * 后端接口基础配置。
  *
- * 当前所有页面使用 `src/mock` 里的演示数据，不会真正发起请求。
- * 接入后端时：
- *   1. 把 USE_MOCK 改为 false；
- *   2. 在 vite.config.js 里启用 /api 代理（后端默认 20000 端口）；
- *   3. 按 app/api/*.py 的路由实现具体接口方法。
+ * 业务接口（auth/chat/file）直接使用 fetch + API_BASE；
+ * 这里保留基础地址、代理约定和统一的占位报错。
  */
 export const USE_MOCK = true
 export const API_BASE = '/api'

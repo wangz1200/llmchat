@@ -32,7 +32,6 @@ from app.api import auth as auth_api
 from app.api import chat as chat_api
 from app.api import file as file_api
 from app.api import report as report_api
-from app.api import skill as skill_api
 from app.api import task as task_api
 from app.api import user as user_api
 
@@ -40,7 +39,6 @@ from app.service.auth import auth as auth_service
 from app.service.chat import chat as chat_service
 from app.service.file import file as file_service
 from app.service.report import report as report_service
-from app.service.skill import skill as skill_service
 from app.service.task import task as task_service
 from app.service.user import user as user_service
 
@@ -91,6 +89,10 @@ CONFIG_FILE = os.getenv("CONFIG_PATH", "./config/config.oversea.yaml")
 CONFIG = Config.load_from_yaml(file_path=CONFIG_FILE)
 CONFIG.root.path = str(Path(__file__).parent.absolute())
 
+# 关闭 MCP 相关能力：不初始化 Skill 服务、不注册 Skill 路由。
+# 由 run_without_mcp.py 设置 LLMCHAT_DISABLE_MCP=1。
+DISABLE_MCP = os.getenv("LLMCHAT_DISABLE_MCP") == "1"
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -115,15 +117,20 @@ async def lifespan(app: FastAPI):
     )
     app.state.state = state
     print("[startup] init services ...", flush=True)
-    for s in (
+    services = [
         auth_service,
         user_service,
         chat_service,
         file_service,
         task_service,
         report_service,
-        skill_service,
-    ):
+    ]
+    if DISABLE_MCP:
+        print("[startup] mcp disabled: skip skill service", flush=True)
+    else:
+        from app.service.skill import skill as skill_service
+        services.append(skill_service)
+    for s in services:
         s.init(state)
     print("[startup] init routes ...", flush=True)
     auth_api.init(app)
@@ -132,7 +139,11 @@ async def lifespan(app: FastAPI):
     file_api.init(app)
     task_api.init(app)
     report_api.init(app)
-    skill_api.init(app)
+    if not DISABLE_MCP:
+        from app.api import skill as skill_api
+        skill_api.init(app)
+    else:
+        print("[startup] mcp disabled: skip skill routes", flush=True)
     print("[startup] done", flush=True)
     yield
 

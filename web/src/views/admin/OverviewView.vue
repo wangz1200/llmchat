@@ -83,7 +83,7 @@ const quickActions = [
         </p>
         <div class="hero-tags">
           <span class="hero-tag"><span class="live-dot"></span> 4 项服务在线</span>
-          <span class="hero-tag">演示数据 · 未连接后端</span>
+          <span class="hero-tag">数据概览</span>
         </div>
       </div>
       <div class="hero-actions">
@@ -116,8 +116,7 @@ const quickActions = [
         label="问答次数"
         :value="stats.todayConversations"
         unit="次"
-        trend="+12.4%"
-        hint="较昨日"
+        hint="今日新增"
         icon="chat"
         tone="blue"
       />

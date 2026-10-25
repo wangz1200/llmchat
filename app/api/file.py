@@ -247,16 +247,27 @@ def update_file_req(
     return res
 
 
+def _kb_collection() -> str:
+    """取配置中的知识库向量集合名称，未配置时回退 default。"""
+    try:
+        for item in file_service.state.config.vector.collection:
+            if str(getattr(item, "type", "")).strip().lower() == "kb":
+                return str(item.name)
+    except Exception:
+        pass
+    return "default"
+
+
 async def delete_file_req(
     r: fa.Request,
     file_id: str | int,
-    collection: str = "default",
+    collection: str = "",
 ) -> Result:
     res = Result()
     try:
         file_service.delete_file(
             file_id=file_id,
-            vector=collection,
+            vector=collection or _kb_collection(),
         )
         res.msg = "删除文件成功"
     except Exception as ex:
@@ -284,7 +295,11 @@ async def sync_file_req(
             file_id=file_ids,
             rebuild=req.rebuild,
             chunk_size=req.chunk_size,
-            vector=req.vector,
+            vector=(
+                _kb_collection()
+                if str(req.vector or "").strip() in {"", "default"}
+                else req.vector
+            ),
             llm=req.image_llm,
             type_=req.type_,
         )

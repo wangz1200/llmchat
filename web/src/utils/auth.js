@@ -1,11 +1,11 @@
 /**
- * 演示用的登录态。
+ * 登录态与用户信息。
  *
- * 默认视为已登录（打开页面即可浏览管理后台）；点击「退出登录」后写入
- * `llmchat.auth = 0`，路由守卫会把未登录用户送回登录页。
+ * 登录成功后保存 token（localStorage），后续请求用 `Authorization: Bearer <token>`。
  */
 const AUTH_KEY = 'llmchat.auth'
 const USER_KEY = 'llmchat.user'
+const TOKEN_KEY = 'llmchat.token'
 
 export const defaultUser = {
   user: 'admin',
@@ -14,16 +14,35 @@ export const defaultUser = {
   email: 'admin@llmchat.cn',
 }
 
-export function isAuthed() {
-  return localStorage.getItem(AUTH_KEY) !== '0'
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY) || ''
 }
 
-export function login(user) {
-  localStorage.setItem(AUTH_KEY, '1')
+export function isAuthed() {
+  return Boolean(getToken())
+}
+
+export function saveUser(user) {
   localStorage.setItem(USER_KEY, JSON.stringify(user || defaultUser))
 }
 
+export function saveAuth(data) {
+  const token = String(data?.token || '').trim()
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token)
+  }
+  localStorage.setItem(AUTH_KEY, '1')
+  saveUser({
+    user: data?.user || '',
+    name: data?.user_name || data?.user || '',
+    user_id: data?.user_id,
+    role: 'admin',
+    email: '',
+  })
+}
+
 export function logout() {
+  localStorage.removeItem(TOKEN_KEY)
   localStorage.setItem(AUTH_KEY, '0')
 }
 

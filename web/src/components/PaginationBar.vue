@@ -50,7 +50,7 @@ function changeSize(event) {
   <div class="pager">
     <span>{{ rangeText }}</span>
     <span class="spacer"></span>
-    <select class="select pager-size" :value="pageSize" aria-label="每页条数" @change="changeSize">
+    <select class="pager-size" :value="pageSize" aria-label="每页条数" @change="changeSize">
       <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} 条/页</option>
     </select>
     <button class="pager-btn" type="button" :disabled="page <= 1" aria-label="上一页" @click="go(page - 1)">

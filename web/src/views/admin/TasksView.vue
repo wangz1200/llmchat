@@ -12,18 +12,21 @@ import StatCard from '@/components/StatCard.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useToast } from '@/composables/useToast'
 import {
-  createTask,
-  deleteTask,
-  resetTask,
-  runTask,
   TASK_STATUS,
   TASK_TYPE_LABELS,
   TASK_TYPES,
   taskStats,
   tasks,
-  tickTasks,
 } from '@/mock/db'
-import { formatDateTime, formatDuration, relativeTime } from '@/utils/format'
+import {
+  createTask as createTaskApi,
+  deleteTask as deleteTaskApi,
+  listTasks,
+  resetTask as resetTaskApi,
+  runTask as runTaskApi,
+  taskLogs,
+} from '@/api/task'
+import { formatDateTime, formatDuration } from '@/utils/format'
 
 const toast = useToast()
 
@@ -76,12 +79,44 @@ watch(
 
 /* ---------------- 自动刷新 ---------------- */
 
+function mapTask(row) {
+  const raw = String(row.task_status || '').trim().toLowerCase()
+  const status = ['waitting', 'running', 'finished', 'error'].includes(raw) ? raw : 'waitting'
+  const progress = status === 'finished' || status === 'error' ? 100 : status === 'running' ? 60 : 0
+  return {
+    id: Number(row.task_id),
+    name: String(row.task_name || ''),
+    type: String(row.task_type || ''),
+    status,
+    progress,
+    owner: String(row.user_name || ''),
+    createdAt: Number(row.datetime || 0) * 1000,
+    finishedAt: 0,
+    duration: 0,
+    remark: String(row.task_remark || ''),
+    data: row.task_data || {},
+    logs: [],
+  }
+}
+
 let timer = 0
+
+async function loadTasks() {
+  try {
+    const data = await listTasks({ pageNo: 1, pageSize: 500 })
+    const rows = data?.list || []
+    tasks.splice(0, tasks.length, ...rows.map(mapTask))
+  } catch (error) {
+    toast.error(`任务列表加载失败：${error.message || '未知错误'}`)
+  }
+}
+
 onMounted(() => {
+  loadTasks()
   timer = setInterval(() => {
     if (!autoRefresh.value) return
-    tickTasks()
-  }, 2200)
+    loadTasks()
+  }, 2000)
 })
 
 onBeforeUnmount(() => clearInterval(timer))
@@ -93,8 +128,9 @@ const busyId = ref(0)
 async function doRun(task) {
   busyId.value = task.id
   try {
-    await runTask(task.id)
+    await runTaskApi(task.id)
     toast.success(`任务「${task.name}」已提交执行`)
+    await loadTasks()
   } catch (error) {
     toast.error(error.message || '执行失败')
   } finally {
@@ -105,8 +141,9 @@ async function doRun(task) {
 async function doReset(task) {
   busyId.value = task.id
   try {
-    await resetTask(task.id)
+    await resetTaskApi(task.id)
     toast.success('任务已重置并重新入队')
+    await loadTasks()
   } catch (error) {
     toast.error(error.message || '重置失败')
   } finally {
@@ -127,10 +164,11 @@ async function doDelete() {
   if (!deleteTarget.value) return
   deleting.value = true
   try {
-    await deleteTask(deleteTarget.value.id)
+    await deleteTaskApi(deleteTarget.value.id)
     if (detailOpen.value && current.value?.id === deleteTarget.value.id) detailOpen.value = false
     toast.success('任务已删除')
     confirmOpen.value = false
+    await loadTasks()
   } catch (error) {
     toast.error(error.message || '删除失败')
   } finally {
@@ -143,9 +181,21 @@ async function doDelete() {
 const detailOpen = ref(false)
 const current = ref(null)
 
-function openDetail(task) {
+async function openDetail(task) {
   current.value = task
   detailOpen.value = true
+  try {
+    const data = await taskLogs(task.id)
+    const rows = data?.list || []
+    task.logs = rows.map((row) => ({
+      id: row.log_id,
+      status: String(row.log_status || ''),
+      remark: String(row.log_remark || ''),
+      time: Number(row.datetime || 0) * 1000,
+    }))
+  } catch {
+    task.logs = []
+  }
 }
 
 function prettyData(data) {
@@ -189,9 +239,10 @@ async function save() {
   error.value = ''
   saving.value = true
   try {
-    await createTask({ name: form.name.trim(), type: form.type, remark: form.remark.trim(), data })
+    await createTaskApi({ name: form.name.trim(), type: form.type, remark: form.remark.trim(), data })
     toast.success('任务已创建，等待执行')
     formOpen.value = false
+    await loadTasks()
   } catch (err) {
     toast.error(err.message || '创建失败')
   } finally {
@@ -304,7 +355,7 @@ async function save() {
                 <span v-else class="muted">—</span>
               </td>
               <td class="muted hide-sm">{{ task.owner }}</td>
-              <td class="muted hide-sm" :title="formatDateTime(task.createdAt)">{{ relativeTime(task.createdAt) }}</td>
+              <td class="muted hide-sm">{{ formatDateTime(task.createdAt) }}</td>
               <td class="num muted hide-sm">{{ task.duration ? formatDuration(task.duration) : '—' }}</td>
               <td class="col-actions">
                 <div class="row-actions">

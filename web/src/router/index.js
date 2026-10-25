@@ -5,6 +5,7 @@ import ChatView from '@/views/ChatView.vue'
 import LoginView from '@/views/LoginView.vue'
 import KnowledgeView from '@/views/admin/KnowledgeView.vue'
 import OverviewView from '@/views/admin/OverviewView.vue'
+import ReportsView from '@/views/admin/ReportsView.vue'
 import TasksView from '@/views/admin/TasksView.vue'
 import UsersView from '@/views/admin/UsersView.vue'
 import { isAuthed } from '@/utils/auth'
@@ -45,6 +46,12 @@ const routes = [
         name: 'knowledge',
         component: KnowledgeView,
         meta: { title: '知识管理', desc: '上传、解析与向量化文档，管理知识库片段。' },
+      },
+      {
+        path: 'reports',
+        name: 'reports',
+        component: ReportsView,
+        meta: { title: '报告管理', desc: '查看报告生成任务产出的草稿，按名称、类型与状态筛选。' },
       },
       {
         path: 'tasks',

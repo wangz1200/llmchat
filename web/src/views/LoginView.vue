@@ -4,13 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '@/components/AppIcon.vue'
 import { useToast } from '@/composables/useToast'
-import { login } from '@/utils/auth'
+import { login as loginApi } from '@/api/auth'
+import { saveAuth } from '@/utils/auth'
 
 const router = useRouter()
 const route = useRoute()
 const toast = useToast()
 
-const form = reactive({ user: 'admin', password: 'llmchat', remember: true })
+const form = reactive({ user: 'admin', password: 'admin', remember: true })
 const loading = ref(false)
 const error = ref('')
 
@@ -22,7 +23,7 @@ const features = [
 
 function fillDemo() {
   form.user = 'admin'
-  form.password = 'llmchat'
+  form.password = 'admin'
   error.value = ''
 }
 
@@ -37,11 +38,16 @@ async function submit() {
     return
   }
   loading.value = true
-  await new Promise((resolve) => setTimeout(resolve, 520))
-  login({ user: form.user.trim(), name: form.user.trim() === 'admin' ? '系统管理员' : form.user.trim(), role: 'admin', email: `${form.user.trim()}@llmchat.cn` })
-  loading.value = false
-  toast.success('登录成功，欢迎回来')
-  router.replace(String(route.query.redirect || '/chat'))
+  try {
+    const data = await loginApi(form.user.trim(), form.password)
+    saveAuth(data)
+    toast.success('登录成功，欢迎回来')
+    router.replace(String(route.query.redirect || '/chat'))
+  } catch (ex) {
+    error.value = ex?.message || '登录失败，请稍后重试'
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -84,7 +90,7 @@ async function submit() {
       <div class="login-card">
         <div class="login-head">
           <h2>登录控制台</h2>
-          <p>使用平台账号继续，演示环境支持任意账号密码。</p>
+          <p>使用平台账号登录后进入工作台。</p>
         </div>
 
         <form class="login-form" @submit.prevent="submit">
@@ -135,8 +141,8 @@ async function submit() {
 
         <div class="login-hint">
           <AppIcon name="info" :size="15" />
-          <span>演示环境：点击下方填入演示账号，或直接输入任意账号。</span>
-          <button class="link-btn" type="button" @click="fillDemo">填入演示账号</button>
+          <span>默认账号：admin / admin（凭据来自后端用户表）。</span>
+          <button class="link-btn" type="button" @click="fillDemo">填入默认账号</button>
         </div>
       </div>
 

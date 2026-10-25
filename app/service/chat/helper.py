@@ -27,21 +27,34 @@ from typing import Any, TypedDict
 from xml.etree.ElementTree import Element, SubElement, fromstring, tostring
 
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    SystemMessage,
+)
 from langgraph.config import get_stream_writer
 from langgraph.graph import START, StateGraph
 
-from app.service.file.base import QueryFileChunkFromDao, QueryFileFromDao
 from app.state import Config, State
 from app.store import FileChunkTable, FileTable
-from .base import ChatStore
+from app.service.file.base import QueryFileChunkFromDao, QueryFileFromDao
+from app.service.chat.base import (
+    AddChatLogToDao,
+    AddChatSessionToDao,
+    ChatStore,
+)
 
 
 class KbState(TypedDict, total=False):
     question: str
     query: str
+    history: list[dict[str, str]]
+    multi_turn: bool
+    context_summary: str
+    keywords: list[str]
     material_text: str
     material_files: list[str]
+    references: list[dict[str, Any]]
     findings: list[dict[str, Any]]
     answer: str
 
@@ -49,6 +62,7 @@ class KbState(TypedDict, total=False):
 class KbGraph:
 
     NODE_LABELS = {
+        "context": ("context", "整理多轮上下文"),
         "pages": ("query", "查询知识库"),
         "answer": ("answer", "生成回答"),
     }
@@ -82,6 +96,7 @@ class KbGraph:
 3. 需要具体操作的，按步骤或要点写清楚；资料没有的内容不要补充。
 4. 最后说明适用条件、例外，或资料未覆盖的地方。
 5. 用书面、简洁、专业的中文表达，不写“根据资料显示”“综上所述”等套话，不重复题目，全文 400–800 字。
+6. 对话历史只用于理解上下文和指代；事实依据仍以本次检索资料为准，历史中的结论不能替代资料。
 
 引用要求（必须遵守）：
 - 正文中不出现文件名；
@@ -90,6 +105,32 @@ class KbGraph:
 - 文件名必须从资料中 `<file name="...">` 的属性里原样复制（含开头的编号和结尾的章节后缀），不得改写、缩写或编造；
 - 只列实际用到的文件，至少 1 个，最多 6 个；
 - 只有资料完全没有可用内容时才省略这一节，此时正文直接说明资料中没有相关信息。
+"""
+
+    CONTEXT_PROMPT = """你是多轮问答的查询规划员。根据全部对话历史和当前问题，提取检索所需的信息。
+
+只输出 JSON 对象：
+{"summary":"用三到五句话概括整段对话的主题、对象、已确认结论和待解决问题","keywords":["关键词1","关键词2"],"query":"补全后的独立问题"}
+
+要求：
+1. 当前问题中的代词、省略、指代（它/这个/那一年/上述等）必须依据上下文补全；
+2. query 要能脱离历史独立用于检索，保留主体、地区、时间、指标等限定；
+3. keywords 3-8 个，覆盖 query 的核心实体与指标；
+4. summary 要覆盖整段对话，而不是只总结最后几轮；
+5. 不编造历史中没有的信息；历史与当前问题无关时，query 直接用当前问题；
+6. 只输出 JSON，字符串内不要使用英文双引号。
+"""
+
+    SUMMARY_PROMPT = """你是对话摘要员。请把给出的多轮对话片段压缩成客观摘要。
+
+只输出 JSON 对象：
+{"summary":"用 2-4 句话概括本段对话涉及的对象、问题、结论和关键数据"}
+
+要求：
+1. 保留实体名称、时间、指标、数值和明确结论；
+2. 去掉寒暄、重复和无关内容；
+3. 不补充对话中没有的信息；
+4. 字符串内不要使用英文双引号。
 """
 
     def __init__(
@@ -105,7 +146,15 @@ class KbGraph:
         self.query_chunk_from_dao = QueryFileChunkFromDao(
             state=self.state,
         )
-        self.store = ChatStore(state=self.state)
+        self.add_chat_session_to_dao = AddChatSessionToDao(
+            state=self.state
+        )
+        self.add_chat_log_to_dao = AddChatLogToDao(
+            state=self.state
+        )
+        self.store = ChatStore(
+            state=self.state
+        )
 
     @staticmethod
     def _parse_json(
@@ -266,6 +315,110 @@ class KbGraph:
             for row in rows
         }
 
+    async def _summarize_history(
+            self,
+            history: list[dict[str, str]],
+            model: str,
+            chunk_chars: int = 8000,
+    ) -> str:
+        """把整段对话分段摘要后再归并，避免一次性超出上下文。"""
+        chunks: list[str] = []
+        current: list[str] = []
+        size = 0
+        for item in history:
+            line = f"{item.get('role') or 'user'}：{item.get('content') or ''}"
+            if current and size + len(line) > chunk_chars:
+                chunks.append("\n".join(current))
+                current = [line]
+                size = len(line)
+            else:
+                current.append(line)
+                size += len(line)
+        if current:
+            chunks.append("\n".join(current))
+
+        summaries: list[str] = []
+        for index, chunk in enumerate(chunks):
+            try:
+                data = await asyncio.to_thread(
+                    self._llm_json,
+                    self.SUMMARY_PROMPT,
+                    f"对话片段 {index + 1}/{len(chunks)}：\n{chunk}",
+                    model,
+                )
+            except Exception as ex:
+                print(f"[warn] summarize chunk failed: {ex}", file=sys.stderr)
+                continue
+            text = str(data.get("summary") or "").strip()
+            if text:
+                summaries.append(text)
+        joined = "\n".join(f"- {text}" for text in summaries)
+        if len(joined) > chunk_chars:
+            try:
+                data = await asyncio.to_thread(
+                    self._llm_json,
+                    self.SUMMARY_PROMPT,
+                    f"以下是整段对话各片段的摘要，请合并：\n{joined}",
+                    model,
+                )
+                merged = str(data.get("summary") or "").strip()
+                if merged:
+                    joined = merged
+            except Exception as ex:
+                print(f"[warn] merge summary failed: {ex}", file=sys.stderr)
+        return joined
+
+    async def _context(
+            self,
+            state: KbState,
+            model: str = "default",
+    ) -> dict[str, Any]:
+        history = state.get("history") or []
+        if not history:
+            return {"multi_turn": False}
+        transcript = "\n".join(
+            f"{item.get('role') or 'user'}：{item.get('content') or ''}"
+            for item in history
+        )
+        if len(transcript) > 12000:
+            conversation = await self._summarize_history(
+                history,
+                model,
+            )
+            prefix = "整段对话的分段摘要："
+        else:
+            conversation = transcript
+            prefix = "完整对话历史："
+        try:
+            data = await asyncio.to_thread(
+                self._llm_json,
+                self.CONTEXT_PROMPT,
+                f"{prefix}\n{conversation}\n\n当前问题：{state['question']}",
+                model,
+            )
+        except Exception as ex:
+            print(f"[warn] context rewrite failed: {ex}", file=sys.stderr)
+            return {
+                "multi_turn": True,
+                "query": state["question"],
+                "context_summary": conversation[:2000],
+            }
+        query = str(data.get("query") or "").strip() or state["question"]
+        keywords = [
+            str(item).strip()
+            for item in (data.get("keywords") or [])
+            if str(item).strip()
+        ]
+        summary = str(data.get("summary") or "").strip()
+        if not summary:
+            summary = conversation[:2000]
+        return {
+            "multi_turn": True,
+            "query": query,
+            "context_summary": summary[:2000],
+            "keywords": keywords,
+        }
+
     async def _pages(
             self,
             state: KbState,
@@ -278,9 +431,15 @@ class KbGraph:
             material_chars: int = 30000,
     ) -> dict[str, Any]:
         query = str(state.get("query") or state["question"]).strip()
+        keywords = [
+            str(item).strip()
+            for item in (state.get("keywords") or [])
+            if str(item).strip()
+        ]
+        search_query = " ".join([*keywords, query]).strip() or state["question"]
         embedding = await asyncio.to_thread(
             self._embed_query,
-            query,
+            search_query,
         )
         parents: dict[str, dict[str, Any]] = {}
         file_order: list[str] = []
@@ -399,14 +558,39 @@ class KbGraph:
                 used += len(item["text"])
             if not len(node):
                 root.remove(node)
+        references = []
+        for node in root.findall("file"):
+            chunks = node.findall("chunk")
+            if not chunks:
+                continue
+            scores = [
+                parents[child.get("id")]["distance"]
+                for child in chunks
+                if child.get("id") in parents
+            ]
+            texts = [
+                str(child.text or "").strip().replace("\n", " ")
+                for child in chunks
+            ]
+            snippet = next(
+                (text for text in texts if text and not text.startswith("http")),
+                texts[0] if texts else "",
+            )
+            references.append({
+                "file_id": node.get("id") or "",
+                "name": node.get("name") or "",
+                "snippet": snippet[:120],
+                "score": round(max(scores), 4) if scores else 0.0,
+            })
         return {
-            "query": query,
+            "query": search_query,
             "material_text": tostring(root, encoding="unicode"),
             "material_files": [
                 node.get("name") or ""
                 for node in root.findall("file")
                 if node.get("name")
             ],
+            "references": references,
         }
 
     async def _answer(
@@ -426,13 +610,33 @@ class KbGraph:
         )
         writer = get_stream_writer()
         answer_parts = []
-        async for chunk in model_obj.astream([
-                SystemMessage(content=self.ANSWER_PROMPT),
-                HumanMessage(content=(
-                    f"用户问题：{state['question']}\n\n"
-                    f"{state.get('material_text', '')}"
-                )),
-        ]):
+        context_summary = str(state.get("context_summary") or "").strip()
+        keywords = [
+            str(item).strip()
+            for item in (state.get("keywords") or [])
+            if str(item).strip()
+        ]
+        user_text = f"用户问题：{state['question']}\n\n"
+        if context_summary:
+            user_text += (
+                "对话上下文摘要（仅用于理解指代，不作为事实依据）：\n"
+                f"{context_summary}\n\n"
+            )
+        if keywords:
+            user_text += f"检索关键词：{'；'.join(keywords)}\n\n"
+        user_text += state.get("material_text", "")
+        messages = [SystemMessage(content=self.ANSWER_PROMPT)]
+        for item in state.get("history") or []:
+            role = str(item.get("role") or "").strip().lower()
+            content = str(item.get("content") or "").strip()
+            if role not in ("user", "assistant") or not content:
+                continue
+            if role == "user":
+                messages.append(HumanMessage(content=content))
+            else:
+                messages.append(AIMessage(content=content))
+        messages.append(HumanMessage(content=user_text))
+        async for chunk in model_obj.astream(messages):
             additional = getattr(chunk, "additional_kwargs", None) or {}
             reasoning = str(
                 additional.get("reasoning_content")
@@ -464,6 +668,10 @@ class KbGraph:
     ):
         graph = StateGraph(KbState)
         graph.add_node(
+            "context",
+            partial(self._context, model=model),
+        )
+        graph.add_node(
             "pages",
             partial(
                 self._pages,
@@ -476,7 +684,8 @@ class KbGraph:
             "answer",
             partial(self._answer, model=model, thinking=thinking),
         )
-        graph.add_edge(START, "pages")
+        graph.add_edge(START, "context")
+        graph.add_edge("context", "pages")
         graph.add_edge("pages", "answer")
         return graph.compile()
 
@@ -488,6 +697,7 @@ class KbGraph:
             wiki_score: float = 0.3,
             chunk_score: float = 0.4,
             thinking: bool = False,
+            history: list[dict[str, str]] | None = None,
     ):
         graph = self._build_graph(
             model=model,
@@ -497,7 +707,10 @@ class KbGraph:
             thinking=thinking,
         )
         async for mode, event in graph.astream(
-                {"question": query},
+                {
+                    "question": query,
+                    "history": history or [],
+                },
                 stream_mode=["updates", "custom"],
         ):
             yield {"answer_token": event} if mode == "custom" else event
@@ -510,6 +723,7 @@ class KbGraph:
             wiki_score: float = 0.3,
             chunk_score: float = 0.4,
             thinking: bool = False,
+            history: list[dict[str, str]] | None = None,
     ):
         graph = self._build_graph(
             model=model,
@@ -519,7 +733,10 @@ class KbGraph:
             thinking=thinking,
         )
         async for mode, event in graph.astream(
-                {"question": query},
+                {
+                    "question": query,
+                    "history": history or [],
+                },
                 stream_mode=["updates", "custom"],
         ):
             if mode == "custom":
@@ -554,6 +771,56 @@ class KbGraph:
             )
         return names[0]
 
+    def _history(
+            self,
+            session_id: str | int,
+    ) -> list[dict[str, str]]:
+        """读取会话全部 user/assistant 消息，供整段对话总结。"""
+        try:
+            rows = self.store.query_chat_log_from_dao(
+                session_id=session_id,
+                roles=["user", "assistant"],
+            )
+        except Exception as ex:
+            print(f"[warn] load chat history failed: {ex}", file=sys.stderr)
+            return []
+        messages = []
+        for row in rows:
+            role = str(row.get("role") or "").strip().lower()
+            content = str(row.get("content") or "").strip()
+            if role not in ("user", "assistant") or not content:
+                continue
+            messages.append({
+                "role": role,
+                "content": content,
+            })
+        return messages
+
+    def ensure_session(
+            self,
+            session_id: str | int,
+            user_id: str | int,
+            name: str,
+    ) -> None:
+        """写入 chat_session；已存在则忽略（update=False → ON CONFLICT DO NOTHING）。"""
+        try:
+            id_ = int(session_id)
+        except (TypeError, ValueError):
+            return
+        try:
+            self.add_chat_session_to_dao(
+                data={
+                    "id": id_,
+                    "name": str(name or "")[:120],
+                    "remark": "",
+                    "created_by": int(user_id or 0),
+                    "created_at": int(time.time()),
+                },
+                update=False,
+            )
+        except Exception as ex:
+            print(f"[warn] ensure chat_session failed: {ex}", file=sys.stderr)
+
     async def chat(
             self,
             content: str,
@@ -564,14 +831,21 @@ class KbGraph:
             thinking: bool = False,
             extra: dict | None = None,
             vector: str = "",
+            context: bool = True,
     ):
         content = str(content or "").strip()
         if not content:
             raise ValueError("内容不能为空")
         if not vector:
             vector = self.resolve_vector()
+        self.ensure_session(
+            session_id=session_id,
+            user_id=user_id,
+            name=content,
+        )
+        history = self._history(session_id=session_id) if context else []
         order = int(time.time() * 1000)
-        self.store.add_chat_log_to_dao(
+        self.add_chat_log_to_dao(
             data={
                 "session_id": session_id,
                 "role": "user",
@@ -602,6 +876,7 @@ class KbGraph:
                     vector=vector,
                     wiki_score=score,
                     thinking=thinking,
+                    history=history,
             ):
                 if event.get("type") == "content":
                     text = str(event.get("content") or "")
@@ -621,6 +896,23 @@ class KbGraph:
                     continue
                 node = str(event.get("node") or "")
                 values = event.get("values") or {}
+                if node == "context":
+                    summary = str(
+                        values.get("context_summary") or ""
+                    ).strip()
+                    if summary:
+                        try:
+                            self.store.update_chat_session_to_dao(
+                                data={
+                                    "session_id": session_id,
+                                    "summary": summary,
+                                },
+                            )
+                        except Exception as ex:
+                            print(
+                                f"[warn] save chat summary failed: {ex}",
+                                file=sys.stderr,
+                            )
                 name, label = self.NODE_LABELS.get(node, (node, node))
                 if name and name not in nodes:
                     nodes.append(name)
@@ -630,6 +922,7 @@ class KbGraph:
                         for item in values.get("material_files", [])
                         if str(item).strip()
                     ]
+                    references = values.get("references") or []
                     yield self._message(
                         {
                             "id": "",
@@ -645,7 +938,11 @@ class KbGraph:
                             {
                                 "id": "",
                                 "role": "reference",
-                                "content": "\n".join(files),
+                                "content": (
+                                    json.dumps(references, ensure_ascii=False)
+                                    if references
+                                    else "\n".join(files)
+                                ),
                                 "name": name,
                                 "tool_call_id": "query",
                             },
@@ -705,92 +1002,4 @@ class KbGraph:
             thinking=False,
             status="finished",
         )
-
-
-
-async def main(
-        args: argparse.Namespace,
-    ) -> None:
-    config = Config.load_from_yaml(args.config)
-    app_state = State()
-    app_state.init_from_config(config)
-    collection = args.vector or next(
-        item.name
-        for item in config.vector.collection
-        if str(item.type or "").lower() == "kb"
-    )
-    graph = KbGraph(state=app_state)
-    answer_started = False
-    async for event in graph.run(
-            query=args.question,
-            model=args.model,
-            vector=collection,
-            wiki_score=args.wiki_score,
-            chunk_score=args.chunk_score,
-            thinking=args.thinking,
-    ):
-        node, values = next(iter(event.items()))
-        values = values or {}
-        if node == "answer_token":
-            sys.stdout.write(values.get("content", ""))
-            sys.stdout.flush()
-            answer_started = True
-        elif node == "answer":
-            continue
-        elif args.verbose:
-            print(
-                f"[{node}] "
-                + json.dumps(
-                    _compact(values),
-                    ensure_ascii=False,
-                    default=str,
-                ),
-                flush=True,
-            )
-    if answer_started:
-        print()
-
-
-def _compact(
-        value,
-        limit: int = 1500,
-        items: int = 40,
-):
-    if isinstance(value, str):
-        if len(value) > limit:
-            return value[:limit] + f"...<{len(value)} chars>"
-        return value
-    if isinstance(value, list):
-        result = [
-            _compact(item, limit=limit, items=items)
-            for item in value[:items]
-        ]
-        if len(value) > items:
-            result.append(f"...<{len(value)} items>")
-        return result
-    if isinstance(value, dict):
-        return {
-            key: _compact(item, limit=limit, items=items)
-            for key, item in value.items()
-        }
-    return value
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="LangGraph 知识问答")
-    parser.add_argument("question")
-    parser.add_argument("--config", default="config/config.gx.dev.yaml")
-    parser.add_argument("--model", default="qwen3_5-122b-a10b-ali")
-    parser.add_argument("--vector", default="kb")
-    parser.add_argument("--wiki-score", type=float, default=0.3)
-    parser.add_argument("--chunk-score", type=float, default=0.4)
-    parser.add_argument("--thinking", action="store_true")
-    parser.add_argument("--verbose", action="store_true")
-    return parser.parse_args()
-
-
-if __name__ == "__main__":
-    asyncio.run(main(parse_args()))
-
-
 

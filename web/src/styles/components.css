@@ -818,6 +818,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.data-table thead th.num {
+  text-align: left;
+}
+
 .data-table .col-actions {
   width: 1%;
   white-space: nowrap;
@@ -1146,12 +1150,33 @@
 }
 
 .pager-size {
+  width: auto;
+  min-width: 92px;
   height: 30px;
-  padding: 0 26px 0 9px;
+  flex: none;
+  padding: 0 30px 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
+  outline: none;
   background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7c93' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px;
+  color: var(--ink-500);
   font-size: 12px;
+  cursor: pointer;
+  appearance: none;
+  transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+}
+
+.pager-size:hover {
+  border-color: #b9c7da;
+}
+
+.pager-size:focus {
+  border-color: #8ab4f8;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
 }
 
 /* =========================================================

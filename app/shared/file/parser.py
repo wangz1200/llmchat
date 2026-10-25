@@ -21,6 +21,34 @@ IMAGE_FILE = (
 )
 
 
+def normalize_markdown_tables(
+        markdown: str,
+) -> str:
+    """确保表格块前后有空行，避免 pandoc 把表格当成段落文本。"""
+    lines = markdown.splitlines()
+    result: list[str] = []
+    in_code = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.strip().startswith("```"):
+            in_code = not in_code
+        if not in_code and line.lstrip().startswith("|"):
+            if result and result[-1].strip():
+                result.append("")
+            while (
+                    index < len(lines)
+                    and lines[index].lstrip().startswith("|")
+            ):
+                result.append(lines[index])
+                index += 1
+            result.append("")
+            continue
+        result.append(line)
+        index += 1
+    return "\n".join(result)
+
+
 def convert_image_to_png(file_path: str | Path) -> Path:
     """将图片转换为同目录、同名主干的 PNG，并保留源文件。"""
     image_path = Path(file_path)
@@ -748,6 +776,7 @@ def convert_markdown_to_docx(
         extra_args.append(
             f"--reference-doc={Path(reference).expanduser().absolute()}"
         )
+    markdown = normalize_markdown_tables(markdown)
     pypandoc.convert_text(
         source=markdown,
         to="docx",

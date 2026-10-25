@@ -32,6 +32,7 @@ const nav = computed(() => [
     items: [
       { name: 'users', label: '用户管理', icon: 'users', to: '/admin/users' },
       { name: 'knowledge', label: '知识管理', icon: 'book', to: '/admin/knowledge' },
+      { name: 'reports', label: '报告管理', icon: 'file', to: '/admin/reports' },
       { name: 'tasks', label: '任务管理', icon: 'tasks', to: '/admin/tasks', badge: stats.value.running || '' },
     ],
   },

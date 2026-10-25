@@ -28,6 +28,7 @@ class ChatReq(BaseModel):
     max_tokens: int = Field(default=0, ge=0)
     recursion_limit: int = Field(default=32, ge=1)
     thinking: bool = False
+    context: bool = True
     kb: str | int | bool | None = True
     db: str | int | list[str | int] | bool | None = None
     score: float = Field(default=0.3, ge=0, le=1)
@@ -58,11 +59,18 @@ def _request_authorization(
 def _normalize_session_id(
         value: str | int | None,
 ) -> str | int | None:
-    if isinstance(value, str):
-        value = value.strip()
-        if value.isdigit():
-            return int(value)
-    return value
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    value = str(value).strip()
+    if not value:
+        return None
+    if value.isdigit():
+        return int(value)
+    return None
 
 
 def _latest_user_content(
@@ -198,6 +206,7 @@ async def chat_req(
             max_tokens=req.max_tokens,
             recursion_limit=req.recursion_limit,
             thinking=req.thinking,
+            context=req.context,
             kb=req.kb,
             db=req.db,
             score=req.score,
