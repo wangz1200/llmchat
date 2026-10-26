@@ -231,6 +231,8 @@ class SyncFileTask(Task):
             file_id=file_id,
             rebuild=bool(data.get("rebuild", True)),
             chunk_size=int(data.get("chunk_size", 3000)),
+            split_size=int(data.get("split_size", 300)),
+            overlap=int(data.get("overlap", 30)),
             vector=vector,
             llm=llm,
             vlm=vlm,
@@ -300,6 +302,7 @@ class GenerateReportTask(Task):
             template: str,
             template_path: str,
             llm: str,
+            thinking: bool = False,
     ) -> tuple[str, list[str]]:
         from app.service.report.help import ReportGraph
         graph = ReportGraph(state=self.state)
@@ -309,6 +312,7 @@ class GenerateReportTask(Task):
             template=template,
             template_path=template_path,
             model=llm,
+            thinking=thinking,
         )
 
     def run(
@@ -390,6 +394,7 @@ class GenerateReportTask(Task):
             template=template,
             template_path=template_path,
             llm=llm,
+            thinking=thinking,
         ))
         self._log(
             task_id=task_id,

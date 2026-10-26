@@ -14,31 +14,31 @@
   --navy-600: #2b4c6b;
 
   /* 文本 */
-  --ink-900: #17212e;
-  --ink-700: #2c3c4e;
-  --ink-500: #5b6c7f;
-  --ink-400: #7d8b9c;
-  --ink-300: #9aa7b6;
-  --ink-200: #b6c1cd;
+  --ink-900: #1f2329;
+  --ink-700: #353b45;
+  --ink-500: #4e5969;
+  --ink-400: #86909c;
+  --ink-300: #a9b1bd;
+  --ink-200: #c9d1db;
 
   /* 面与线 */
-  --bg: #f5f7fa;
+  --bg: #f2f4f7;
   --surface: #ffffff;
-  --surface-2: #f8fafc;
-  --surface-3: #f1f5f8;
-  --line: #e4e9ef;
-  --line-strong: #d3dce5;
+  --surface-2: #f7f9fc;
+  --surface-3: #eef3f8;
+  --line: #e5e8ee;
+  --line-strong: #d5dbe5;
 
-  /* 主题色 */
-  --teal-700: #1c6d64;
-  --teal-600: #247f74;
-  --teal-500: #2f9486;
-  --teal-100: #e4f3f0;
-  --teal-050: #f0f8f7;
+  /* 主题色（企业蓝） */
+  --teal-700: #0958d9;
+  --teal-600: #1677ff;
+  --teal-500: #4096ff;
+  --teal-100: #e8f3ff;
+  --teal-050: #f2f8ff;
 
-  --blue-600: #3a6a9f;
-  --blue-500: #4577b3;
-  --blue-100: #e7eff9;
+  --blue-600: #0958d9;
+  --blue-500: #1677ff;
+  --blue-100: #e8f3ff;
 
   --violet-500: #6e61ad;
   --violet-100: #eceaf8;

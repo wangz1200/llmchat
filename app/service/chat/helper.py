@@ -101,8 +101,9 @@ class KbGraph:
 引用要求（必须遵守）：
 - 正文中不出现文件名；
 - 只要回答依据了资料内容，结尾就必须另起一行输出“## 引用资料”，逐条列出实际依据的文件，格式为：
-  1. 《文件名》
+  1. [《文件名》](下载地址)
 - 文件名必须从资料中 `<file name="...">` 的属性里原样复制（含开头的编号和结尾的章节后缀），不得改写、缩写或编造；
+- 下载地址必须从同一个 `<file url="...">` 属性里原样复制，不得改写、拼接或编造；
 - 只列实际用到的文件，至少 1 个，最多 6 个；
 - 只有资料完全没有可用内容时才省略这一节，此时正文直接说明资料中没有相关信息。
 """
@@ -541,7 +542,11 @@ class KbGraph:
             node = SubElement(
                 root,
                 "file",
-                {"id": file_id, "name": names.get(file_id) or file_id},
+                {
+                    "id": file_id,
+                    "name": names.get(file_id) or file_id,
+                    "url": f"/file/download?file_id={file_id}",
+                },
             )
             for item in sorted(
                     chunks,
@@ -573,12 +578,17 @@ class KbGraph:
                 for child in chunks
             ]
             snippet = next(
-                (text for text in texts if text and not text.startswith("http")),
-                texts[0] if texts else "",
+                (
+                    text
+                    for text in texts
+                    if text and not text.startswith("http")
+                ),
+                "",
             )
             references.append({
                 "file_id": node.get("id") or "",
                 "name": node.get("name") or "",
+                "url": node.get("url") or "",
                 "snippet": snippet[:120],
                 "score": round(max(scores), 4) if scores else 0.0,
             })
@@ -857,6 +867,7 @@ class KbGraph:
         )
         parts: list[str] = []
         files: list[str] = []
+        refs: list[dict] = []
         nodes: list[str] = []
         finished = False
         yield self._message(
@@ -923,6 +934,11 @@ class KbGraph:
                         if str(item).strip()
                     ]
                     references = values.get("references") or []
+                    refs = [
+                        dict(item)
+                        for item in references
+                        if isinstance(item, dict)
+                    ]
                     yield self._message(
                         {
                             "id": "",
@@ -985,7 +1001,7 @@ class KbGraph:
                                 for name in nodes
                             ],
                         },
-                        "references": files,
+                        "references": refs or files,
                         "engine": "kb_graph",
                         "status": "finished" if finished else "cancelled",
                     },

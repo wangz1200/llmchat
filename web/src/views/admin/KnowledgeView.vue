@@ -147,6 +147,8 @@ async function doSync(file) {
         vector: 'kb',
         rebuild: false,
         chunk_size: 3000,
+        split_size: 300,
+        overlap: 30,
         type_: ['file.wiki', 'file.text'],
       },
       remark: '知识管理列表手动触发',

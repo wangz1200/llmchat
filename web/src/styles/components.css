@@ -307,12 +307,12 @@
 
 .btn-primary {
   color: #fff;
-  background: var(--navy-800);
-  box-shadow: 0 6px 16px rgba(22, 47, 71, 0.18);
+  background: var(--teal-600);
+  box-shadow: 0 6px 16px rgba(22, 119, 255, 0.2);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--navy-700);
+  background: var(--teal-700);
 }
 
 .btn-accent {
@@ -458,7 +458,7 @@
 .select:focus,
 .textarea:focus {
   border-color: var(--teal-500);
-  box-shadow: 0 0 0 3px rgba(47, 148, 134, 0.13);
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.13);
 }
 
 .input.invalid,
@@ -1142,7 +1142,7 @@
 
 .pager-btn.active {
   color: #fff;
-  background: var(--navy-800);
+  background: var(--teal-600);
 }
 
 .pager-btn:disabled {
@@ -1645,4 +1645,134 @@
   .search-input {
     width: 100%;
   }
+}
+
+/* =========================================================
+   企业蓝主题：浅色侧栏 + 蓝色顶栏
+   ========================================================= */
+.sidebar {
+  color: var(--ink-700);
+  background: #ffffff;
+  border-right: 1px solid var(--line);
+}
+
+.sidebar .brand-mark {
+  color: #ffffff;
+  background: var(--teal-600);
+  box-shadow: none;
+}
+
+.sidebar .brand-name {
+  color: var(--ink-900);
+}
+
+.sidebar .brand-sub {
+  color: var(--ink-400);
+}
+
+.sidebar .nav-label {
+  color: var(--ink-300);
+}
+
+.sidebar .nav-item {
+  color: var(--ink-500);
+}
+
+.sidebar .nav-item:hover {
+  color: var(--teal-700);
+  background: var(--teal-050);
+}
+
+.sidebar .nav-item.router-link-active,
+.sidebar .nav-item.active {
+  color: var(--teal-700);
+  background: var(--teal-100);
+}
+
+.sidebar .nav-item.router-link-active .nav-icon,
+.sidebar .nav-item.active .nav-icon {
+  color: var(--teal-600);
+}
+
+.sidebar .nav-icon {
+  color: var(--ink-300);
+}
+
+.sidebar .nav-badge {
+  color: #ffffff;
+  background: var(--teal-600);
+}
+
+.sidebar .sidebar-foot {
+  border-top-color: var(--line);
+}
+
+.sidebar .sidebar-meta {
+  color: var(--ink-400);
+}
+
+.sidebar .user-card {
+  color: var(--ink-700);
+}
+
+.sidebar .user-card:hover {
+  background: var(--surface-3);
+}
+
+.sidebar .user-card .user-role {
+  color: var(--ink-400);
+}
+
+.sidebar .user-card .user-more {
+  color: var(--ink-300);
+}
+
+.sidebar .sidebar-logout {
+  color: var(--ink-400);
+}
+
+.topbar {
+  color: #ffffff;
+  border-bottom: 0;
+  background: #1f6fd0;
+  backdrop-filter: none;
+  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08);
+}
+
+.topbar .topbar-crumb {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.topbar .topbar-crumb strong {
+  color: #ffffff;
+}
+
+.topbar .icon-btn {
+  color: #ffffff;
+}
+
+.topbar .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.topbar .btn-ghost {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.topbar .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.topbar .user-chip {
+  color: #ffffff;
+}
+
+.topbar .user-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.topbar .bell-dot {
+  border-color: #1f6fd0;
 }

@@ -5,7 +5,8 @@
  * 这里保留基础地址、代理约定和统一的占位报错。
  */
 export const USE_MOCK = true
-export const API_BASE = '/api'
+export const API_BASE =
+  import.meta.env.VITE_API_BASE || 'http://39.96.81.29:21000'
 
 export async function request(path, options = {}) {
   if (USE_MOCK) {

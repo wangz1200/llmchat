@@ -129,6 +129,7 @@ class ReportGraph:
         self.state = state
         self.kb = KbGraph(state=state)
         self.tools: set[str] = set()
+        self.thinking: bool = False
 
     # ---------------- 基础调用 ----------------
 
@@ -138,6 +139,19 @@ class ReportGraph:
             user: str,
             model: str,
     ) -> str:
+        kwargs: dict[str, Any] = {}
+        try:
+            family = str(
+                self.state.config.lm[model].family or "qwen"
+            ).strip().lower()
+        except Exception:
+            family = "qwen"
+        if family == "qwen":
+            kwargs["extra_body"] = {
+                "chat_template_kwargs": {
+                    "enable_thinking": bool(self.thinking),
+                },
+            }
         response = self.state.lm[model].chat(
             messages=[
                 {"role": "system", "content": system},
@@ -145,6 +159,7 @@ class ReportGraph:
             ],
             stream=False,
             temperature=0,
+            **kwargs,
         )
         return str(response.choices[0].message.content or "").strip()
 
@@ -821,7 +836,9 @@ class ReportGraph:
             vector: str = "kb",
             wiki_score: float = 0.3,
             chunk_score: float = 0.4,
+            thinking: bool = False,
     ) -> tuple[str, list[str]]:
+        self.thinking = bool(thinking)
         graph = self._build_graph(
             model=model,
             vector=vector,

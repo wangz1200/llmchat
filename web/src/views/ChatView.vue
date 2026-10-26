@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useToast } from '@/composables/useToast'
+import { API_BASE } from '@/api/http'
 import { createSession, deleteSession as deleteSessionLocal, sessions, touchSession } from '@/mock/db'
 import {
   deleteSession as deleteSessionApi,
@@ -51,7 +52,7 @@ const lastAssistantId = computed(() => {
   return last?.id || ''
 })
 
-const refsOpen = ref(true)
+const refsOpen = ref(false)
 const refsMessage = computed(() => {
   const list = messages.value
   for (let index = list.length - 1; index >= 0; index -= 1) {
@@ -61,9 +62,24 @@ const refsMessage = computed(() => {
   return null
 })
 const refs = computed(() => refsMessage.value?.refs || [])
-watch(refs, (value) => {
-  if (value.length) refsOpen.value = true
-})
+
+function refHref(ref) {
+  if (!ref?.url) return ''
+  return ref.url.startsWith('http') ? ref.url : `${API_BASE}${ref.url}`
+}
+
+function renderAnswer(markdown = '') {
+  const text = String(markdown || '')
+    .replace(
+      /\[(\s*\d+[、.．]\s*)([^\]]+)\]\((\/file\/download\?[^)\s]+)\)/g,
+      '[$2]($3)',
+    )
+    .replace(
+      /\]\((\/file\/download\?[^)\s]+)\)/g,
+      `](${API_BASE}$1)`,
+    )
+  return renderMarkdown(text)
+}
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 
@@ -141,7 +157,18 @@ function toMessage(row) {
   const refs = Array.isArray(extra.references)
     ? extra.references
         .filter(Boolean)
-        .map((name) => ({ name: String(name), snippet: '', score: 0 }))
+        .map((item) => {
+          if (typeof item === 'string') {
+            return { name: item, snippet: '', score: 0, url: '' }
+          }
+          return {
+            name: String(item.name || ''),
+            snippet: String(item.snippet || ''),
+            score: Number(item.score || 0),
+            url: String(item.url || ''),
+          }
+        })
+        .filter((item) => item.name)
     : []
   const calls = Array.isArray(extra.tools?.calls) ? extra.tools.calls : []
   return {
@@ -396,7 +423,7 @@ function autoGrow() {
   const element = composerRef.value
   if (!element) return
   element.style.height = 'auto'
-  element.style.height = `${Math.min(element.scrollHeight, 168)}px`
+  element.style.height = `${Math.min(element.scrollHeight, 240)}px`
 }
 
 function handleKeydown(event) {
@@ -431,9 +458,9 @@ onBeforeUnmount(() => {
     <aside class="chat-side" :class="{ open: sidebarOpen }">
       <div class="chat-side-head">
         <button class="brand brand-button" type="button" @click="router.push('/admin/overview')">
-          <span class="brand-mark">L</span>
+          <span class="brand-mark">海</span>
           <span class="brand-text">
-            <span class="brand-name">LLMChat</span>
+            <span class="brand-name">海外报告助手</span>
             <span class="brand-sub">智能问答工作台</span>
           </span>
         </button>
@@ -552,7 +579,7 @@ onBeforeUnmount(() => {
 
             <div class="message-main">
               <div v-if="message.role === 'assistant'" class="message-meta">
-                <span class="strong">LLMChat</span>
+                <span class="strong">海外报告助手</span>
                 <StatusBadge v-if="message.status === 'streaming'" tone="amber">生成中</StatusBadge>
                 <StatusBadge v-else-if="message.status === 'stopped'" tone="gray">已停止</StatusBadge>
                 <StatusBadge v-else-if="message.status === 'error'" tone="red">生成失败</StatusBadge>
@@ -593,7 +620,7 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
 
-                <div class="markdown-body" v-html="renderMarkdown(message.content)"></div>
+                <div class="markdown-body" v-html="renderAnswer(message.content)"></div>
                 <span v-if="message.status === 'streaming' && message.id === lastAssistantId" class="typing-caret"></span>
 
                 <div class="message-actions">
@@ -712,14 +739,27 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <div class="chat-refs-list">
-        <article v-for="(ref, index) in refs" :key="`${ref.name}-${index}`" class="ref-card">
+        <component
+          :is="refHref(ref) ? 'a' : 'article'"
+          v-for="(ref, index) in refs"
+          :key="`${ref.name}-${index}`"
+          class="ref-card"
+          :class="{ 'ref-card--link': Boolean(refHref(ref)) }"
+          :href="refHref(ref) || undefined"
+          :target="refHref(ref) ? '_blank' : undefined"
+          :rel="refHref(ref) ? 'noopener' : undefined"
+          :title="refHref(ref) ? `下载 ${ref.name}` : ref.name"
+        >
           <div class="ref-top">
             <span class="ref-index">{{ index + 1 }}</span>
             <span class="ref-name">{{ ref.name }}</span>
             <span class="ref-score">{{ Math.round((ref.score || 0) * 100) }}%</span>
+            <AppIcon v-if="refHref(ref)" class="ref-download" name="download" :size="14" />
           </div>
-          <p class="ref-snippet">{{ ref.snippet || '未返回摘要' }}</p>
-        </article>
+          <p class="ref-snippet">
+            {{ ref.snippet && !ref.snippet.startsWith('http') ? ref.snippet : '暂无摘要' }}
+          </p>
+        </component>
       </div>
     </aside>
 
@@ -773,10 +813,10 @@ onBeforeUnmount(() => {
   place-items: center;
   border-radius: 11px;
   color: #fff;
-  background: var(--navy-800);
+  background: var(--teal-600);
   font-size: 17px;
   font-weight: 800;
-  box-shadow: 0 6px 14px rgba(22, 47, 71, 0.22);
+  box-shadow: 0 6px 14px rgba(22, 119, 255, 0.22);
 }
 
 .brand-text {
@@ -1142,8 +1182,8 @@ onBeforeUnmount(() => {
   padding: 11px 15px;
   border-radius: 14px 4px 14px 14px;
   color: #fff;
-  background: var(--navy-800);
-  box-shadow: 0 8px 20px rgba(22, 47, 71, 0.16);
+  background: var(--teal-600);
+  box-shadow: 0 8px 20px rgba(22, 119, 255, 0.16);
   font-size: 13.5px;
   line-height: 1.75;
   white-space: pre-wrap;
@@ -1263,6 +1303,31 @@ onBeforeUnmount(() => {
   color: var(--teal-700);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.markdown-body :deep(a[href*='/file/download']) {
+  display: inline-flex;
+  align-items: center;
+  margin: 2px 3px 2px 0;
+  padding: 3px 11px 3px 28px;
+  border: 1px solid #cfe4ff;
+  border-radius: 999px;
+  color: var(--teal-700);
+  background-color: #f0f7ff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='8' fill='%23ffffff'/%3E%3Cpath d='M9 4.6v7.6M5.9 9.4 9 12.5l3.1-3.1' stroke='%231677ff' stroke-width='1.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 6px calc(50% + 1px);
+  background-size: 16px 16px;
+  font-size: 12px;
+  line-height: 1.7;
+  text-decoration: none;
+  transition: border-color 0.16s var(--ease), background-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+}
+
+.markdown-body :deep(a[href*='/file/download']):hover {
+  border-color: var(--teal-500);
+  background-color: var(--teal-100);
+  box-shadow: 0 2px 8px rgba(22, 119, 255, 0.12);
 }
 
 .typing-caret {
@@ -1389,52 +1454,59 @@ onBeforeUnmount(() => {
 }
 
 .ref-card {
-  padding: 9px 11px;
+  position: relative;
+  padding: 11px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+  transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease);
 }
 
 .ref-top {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .ref-index {
   display: grid;
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
   flex: none;
   place-items: center;
-  border-radius: 5px;
+  border-radius: 7px;
   color: var(--teal-700);
   background: var(--teal-100);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
 }
 
 .ref-name {
   overflow: hidden;
   flex: 1;
-  color: var(--ink-700);
-  font-size: 11.5px;
+  color: var(--ink-800);
+  font-size: 12px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .ref-score {
+  padding: 1px 6px;
+  border-radius: 999px;
   color: var(--teal-600);
+  background: var(--teal-050);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
+  line-height: 16px;
 }
 
 .ref-snippet {
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--ink-400);
   font-size: 11px;
-  line-height: 1.65;
+  line-height: 1.7;
 }
 
 /* 消息操作 */
@@ -1502,20 +1574,21 @@ onBeforeUnmount(() => {
 }
 
 .composer:focus-within {
-  border-color: #9ac9c1;
-  box-shadow: 0 12px 34px rgba(47, 148, 134, 0.12);
+  border-color: #9cc4ff;
+  box-shadow: 0 12px 34px rgba(22, 119, 255, 0.12);
 }
 
 .composer-input {
   display: block;
   width: 100%;
-  max-height: 168px;
-  padding: 15px 16px 4px;
+  min-height: 92px;
+  max-height: 240px;
+  padding: 16px 18px 6px;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--ink-900);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
   resize: none;
 }
@@ -1629,13 +1702,13 @@ onBeforeUnmount(() => {
   place-items: center;
   border-radius: 10px;
   color: #fff;
-  background: var(--navy-800);
-  box-shadow: 0 6px 14px rgba(22, 47, 71, 0.2);
+  background: var(--teal-600);
+  box-shadow: 0 6px 14px rgba(22, 119, 255, 0.2);
   transition: background 0.16s var(--ease), opacity 0.16s var(--ease), transform 0.16s var(--ease);
 }
 
 .send-btn:hover:not(:disabled) {
-  background: var(--navy-700);
+  background: var(--teal-700);
   transform: translateY(-1px);
 }
 
@@ -1784,7 +1857,35 @@ onBeforeUnmount(() => {
 }
 
 .chat-refs .ref-card {
-  background: var(--bg);
+  background: #ffffff;
+}
+
+.chat-refs .ref-card--link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.chat-refs .ref-card--link:hover {
+  border-color: var(--teal-500);
+  box-shadow: 0 8px 20px rgba(22, 119, 255, 0.12);
+  transform: translateY(-1px);
+}
+
+.ref-download {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 4px;
+  border-radius: 50%;
+  color: var(--teal-600);
+  background: var(--teal-050);
+  transition: color 0.16s var(--ease), background 0.16s var(--ease);
+}
+
+.chat-refs .ref-card--link:hover .ref-download {
+  color: #fff;
+  background: var(--teal-600);
 }
 
 .refs-toggle {

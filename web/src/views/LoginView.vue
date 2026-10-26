@@ -55,15 +55,15 @@ async function submit() {
   <div class="login-page">
     <section class="login-brand">
       <div class="brand-top">
-        <span class="brand-mark">L</span>
+        <span class="brand-mark">海</span>
         <div>
-          <div class="brand-name">LLMChat</div>
-          <div class="brand-sub">智能问答与管理平台</div>
+          <div class="brand-name">海外报告助手</div>
+          <div class="brand-sub">智能问答与报告生成平台</div>
         </div>
       </div>
 
       <div class="brand-body">
-        <p class="brand-kicker">KNOWLEDGE · TASK · INSIGHT</p>
+        <p class="brand-kicker">知识 · 任务 · 洞察</p>
         <h1>让知识库<br />成为团队的第二大脑</h1>
         <p class="brand-desc">
           把散落的制度、报告与业务文档集中入库，通过检索增强的流式问答快速找到答案，并把解析、同步、报告生成交给任务中心。
@@ -81,8 +81,8 @@ async function submit() {
       </div>
 
       <div class="brand-foot">
-        <span>© 2026 LLMChat</span>
-        <span class="mono">v0.1.0 · demo</span>
+        <span>© 2026 海外报告助手</span>
+        <span class="mono">版本 0.1.0</span>
       </div>
     </section>
 
@@ -167,7 +167,7 @@ async function submit() {
   padding: 38px 46px 28px;
   overflow: hidden;
   color: #fff;
-  background: linear-gradient(150deg, #0d2032 0%, #16324a 55%, #1d5556 100%);
+  background: linear-gradient(150deg, #0b2a5b 0%, #1450a8 55%, #1f6fd0 100%);
 }
 
 .login-brand::before {
@@ -178,7 +178,7 @@ async function submit() {
   width: 420px;
   height: 420px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(122, 210, 193, 0.18), transparent 66%);
+  background: radial-gradient(circle, rgba(64, 150, 255, 0.22), transparent 66%);
 }
 
 .login-brand::after {
@@ -206,8 +206,9 @@ async function submit() {
   height: 38px;
   place-items: center;
   border-radius: 12px;
-  color: var(--navy-950);
-  background: #eaf3f2;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
   font-size: 19px;
   font-weight: 800;
 }

@@ -309,8 +309,8 @@ const quickActions = [
   overflow: hidden;
   border-radius: var(--radius-xl);
   color: #fff;
-  background: linear-gradient(120deg, var(--navy-900) 0%, var(--navy-800) 52%, #205a5c 100%);
-  box-shadow: 0 18px 40px rgba(16, 34, 52, 0.18);
+  background: linear-gradient(120deg, #0b2a5b 0%, #1450a8 52%, #1f6fd0 100%);
+  box-shadow: 0 18px 40px rgba(11, 42, 91, 0.18);
 }
 
 .hero::after {
@@ -321,7 +321,7 @@ const quickActions = [
   width: 220px;
   height: 220px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(122, 210, 193, 0.22), transparent 68%);
+  background: radial-gradient(circle, rgba(64, 150, 255, 0.24), transparent 68%);
 }
 
 .hero-copy {
@@ -472,7 +472,7 @@ const quickActions = [
 .chart-bar {
   width: 100%;
   border-radius: 5px 5px 3px 3px;
-  background: linear-gradient(180deg, #5fb3a6, #2f9486);
+  background: linear-gradient(180deg, #69b1ff, #1677ff);
   opacity: 0.85;
   transition: opacity 0.16s var(--ease), transform 0.16s var(--ease);
 }

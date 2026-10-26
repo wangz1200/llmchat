@@ -348,6 +348,7 @@ const createForm = reactive({
   content: '',
   llm: 'qwen3_5-122b-a10b-ali',
   template_id: 0,
+  thinking: false,
   remark: '',
 })
 
@@ -357,6 +358,7 @@ function openCreate() {
     content: '',
     llm: 'qwen3_5-122b-a10b-ali',
     template_id: 0,
+    thinking: false,
     remark: '',
   })
   createError.value = ''
@@ -386,6 +388,7 @@ async function submitCreate() {
         content,
         llm: createForm.llm,
         template_id: Number(createForm.template_id) || 0,
+        thinking: Boolean(createForm.thinking),
         report_id: 0,
       },
       remark: createForm.remark.trim(),
@@ -698,6 +701,14 @@ async function submitCreate() {
           </div>
         </div>
 
+        <label class="thinking-toggle">
+          <input v-model="createForm.thinking" type="checkbox" />
+          <span>
+            <strong>思考模式</strong>
+            <em>开启后先推理再写作，质量更高但耗时更长</em>
+          </span>
+        </label>
+
         <div class="field">
           <label class="field-label" for="report-remark">备注</label>
           <input id="report-remark" v-model="createForm.remark" class="input" type="text" placeholder="可选" />
@@ -926,6 +937,38 @@ async function submitCreate() {
   background: #f2f6fb;
   color: var(--ink-800);
   font-weight: 700;
+}
+
+.thinking-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.thinking-toggle input {
+  margin-top: 3px;
+}
+
+.thinking-toggle span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.thinking-toggle strong {
+  color: var(--ink-800);
+  font-size: 12.5px;
+}
+
+.thinking-toggle em {
+  color: var(--ink-400);
+  font-size: 11.5px;
+  font-style: normal;
 }
 
 .template-picker {

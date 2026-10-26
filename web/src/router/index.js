@@ -80,7 +80,9 @@ router.beforeEach((to) => {
 
 router.afterEach((to) => {
   const title = to.meta.title
-  document.title = title ? `${title} · LLMChat` : 'LLMChat · 智能问答与管理平台'
+  document.title = title
+  ? `${title} · 海外报告助手`
+  : '海外报告助手 · 智能问答与报告生成平台'
 })
 
 export default router

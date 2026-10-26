@@ -16,7 +16,7 @@ export default defineConfig({
     // 后端联调：/api/* 转发到后端 20000 端口，并去掉 /api 前缀。
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:20000',
+        target: 'http://39.96.81.29:21000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },

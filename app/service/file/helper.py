@@ -420,6 +420,35 @@ class ExtractFileChunk:
 
 class SyncFile:
 
+    @staticmethod
+    def _split_text(
+            text: str,
+            split_size: int,
+            overlap: int,
+    ) -> list[str]:
+        """把父块切成带重叠的子块。"""
+        if split_size <= 0:
+            raise ValueError("split_size 必须大于 0")
+        if overlap < 0 or overlap >= split_size:
+            raise ValueError("overlap 必须满足 0 <= overlap < split_size")
+        text = str(text or "").strip()
+        if not text:
+            return []
+        if len(text) <= split_size:
+            return [text]
+        step = split_size - overlap
+        pieces = []
+        start = 0
+        while start < len(text):
+            end = min(start + split_size, len(text))
+            piece = text[start:end].strip()
+            if piece:
+                pieces.append(piece)
+            if end >= len(text):
+                break
+            start += step
+        return pieces
+
     def __init__(
             self,
             state: State,
@@ -442,6 +471,8 @@ class SyncFile:
             llm: str,
             vlm: str,
             type_: str | list[str] | None = None,
+            split_size: int = 300,
+            overlap: int = 30,
     ) -> dict:
         files = self.store.query_file_from_dao(
             file_id=file_ids,
@@ -482,18 +513,38 @@ class SyncFile:
             user_id = int(file.get("user_id") or 0)
             created_at = shared.util.date.now()
             file_chunks = []
+            child_count = 0
             for item in extracted.get("text", []):
-                pid = shared.sid.new()
+                text = str(item.get("text") or "").strip()
+                if not text:
+                    continue
+                parent_id = shared.sid.new()
                 file_chunks.append({
-                    "id": pid,
+                    "id": parent_id,
                     "pid": 0,
                     "type": FILE_TEXT_TYPE,
                     "file_id": file_id,
                     "keyword": "",
-                    "text": item["text"],
+                    "text": text,
                     "created_by": user_id,
                     "created_at": created_at,
                 })
+                for piece in self._split_text(
+                        text,
+                        split_size,
+                        overlap,
+                ):
+                    child_count += 1
+                    file_chunks.append({
+                        "id": shared.sid.new(),
+                        "pid": parent_id,
+                        "type": FILE_TEXT_TYPE,
+                        "file_id": file_id,
+                        "keyword": "",
+                        "text": piece,
+                        "created_by": user_id,
+                        "created_at": created_at,
+                    })
             file_chunks.extend({
                 "id": shared.sid.new(),
                 "pid": 0,
@@ -517,7 +568,8 @@ class SyncFile:
             chunks.extend(file_chunks)
             results.append({
                 "file_id": file_id,
-                "chunk_count": len(file_chunks),
+                "chunk_count": len(file_chunks) - child_count,
+                "child_chunk_count": child_count,
                 "wiki": wiki,
             })
         if not chunks:
@@ -540,7 +592,12 @@ class SyncFile:
             )
         return {
             "files": results,
-            "chunk_count": len(chunks),
+            "chunk_count": sum(
+                item["chunk_count"] for item in results
+            ),
+            "child_chunk_count": sum(
+                item["child_chunk_count"] for item in results
+            ),
         }
         
     def sync_vector(
@@ -624,6 +681,8 @@ class SyncFile:
             file_id: str | int | list[str | int],
             rebuild: bool = False,
             chunk_size: int = 3000,
+            split_size: int = 300,
+            overlap: int = 30,
             vector: str = "default",
             graph: str = "default",
             llm: str = "llm",
@@ -632,6 +691,10 @@ class SyncFile:
     ) -> dict:
         if chunk_size <= 0:
             raise ValueError("chunk_size 必须大于 0")
+        if split_size <= 0:
+            raise ValueError("split_size 必须大于 0")
+        if overlap < 0 or overlap >= split_size:
+            raise ValueError("overlap 必须满足 0 <= overlap < split_size")
         file_ids = []
         for value in shared.util.list_(file_id):
             try:
@@ -649,6 +712,8 @@ class SyncFile:
             llm=llm,
             vlm=vlm,
             type_=type_,
+            split_size=split_size,
+            overlap=overlap,
         )
         if vector:
             self.sync_vector(

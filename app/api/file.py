@@ -386,9 +386,12 @@ async def download_file_req(
         )
         if not file_path.is_file():
             raise fa.HTTPException(status_code=404, detail="文件不存在")
+        name = str(info.get("file_name") or "").strip() or file_path.name
+        if ext and not name.lower().endswith(ext.lower()):
+            name = f"{name}{ext}"
         return FileResponse(
             path=file_path,
-            filename=str(info.get("file_name") or file_path.name),
+            filename=name,
             media_type="application/octet-stream",
         )
     except fa.HTTPException:
