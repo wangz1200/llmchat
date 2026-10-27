@@ -1,0 +1,10 @@
+
+> llmchat-web@0.1.0 dev
+> vite
+
+
+  VITE v8.3.4  ready in 1030 ms
+
+  ➜  Local:   http://localhost:5174/
+  ➜  Network: http://192.168.255.4:5174/   以太网
+  ➜  Network: http://192.168.137.59:5174/  WLAN

@@ -12,8 +12,8 @@ export default defineConfig({
   },
   server: {
     host: '0.0.0.0',
-    port: 5173,
-    // 后端联调：/api/* 转发到后端 20000 端口，并去掉 /api 前缀。
+    port: 5174,
+    // 后端联调：/api/* 转发到后端 21000 端口，并去掉 /api 前缀。
     proxy: {
       '/api': {
         target: 'http://39.96.81.29:21000',

@@ -69,7 +69,9 @@ npm install
 npm run dev
 ```
 
-默认访问 `http://127.0.0.1:5173`。
+默认访问 `http://127.0.0.1:5174`。
+
+当前联调环境远程访问地址为 `http://39.96.81.29:5174`（本地 Vite 监听 `5174`，隧道映射同一端口）。
 
 前端接口地址由 `web/src/api/http.js` 的 `API_BASE` 控制，默认：
 
@@ -100,7 +102,7 @@ npm run build
 | 主服务（GX / 共享财务） | `config.gx.dev.yaml` | `20000` |
 | 主服务（海外） | `config.oversea.dev.yaml` | `21000` |
 | MCP（GX） | `config.gx.dev.yaml` | `21001` |
-| 前端开发服务 | `web/vite.config.js` | `5173` |
+| 前端开发服务 | `web/vite.config.js` | `5174` |
 
 实际端口以配置文件为准。
 
@@ -340,7 +342,7 @@ run_without_mcp.py  无 MCP 启动入口
 python test/chat_gx.py
 ```
 
-共享财务 14 题一致性测试（思考/非思考 × 3 次）：
+共享财务 30 题一致性测试（思考/非思考 × 3 次，共 180 次调用）：
 
 ```bash
 python test/finance_qa_test.py
