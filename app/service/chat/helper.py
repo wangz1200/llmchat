@@ -24,15 +24,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
 from xml.etree.ElementTree import Element, SubElement, fromstring, tostring
-
 import sqlalchemy as sa
 from sqlalchemy import text as sql_text
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -52,6 +45,7 @@ from app.service.chat.base import (
 
 
 class KbState(TypedDict, total=False):
+
     question: str
     query: str
     history: list[dict[str, str]]
@@ -386,7 +380,6 @@ class KbGraph:
             model: str,
             chunk_chars: int = 8000,
     ) -> str:
-        """把整段对话分段摘要后再归并，避免一次性超出上下文。"""
         chunks: list[str] = []
         current: list[str] = []
         size = 0
@@ -401,7 +394,6 @@ class KbGraph:
                 size += len(line)
         if current:
             chunks.append("\n".join(current))
-
         summaries: list[str] = []
         for index, chunk in enumerate(chunks):
             try:
@@ -1178,9 +1170,9 @@ class KbGraph:
             {
                 "id": "",
                 "role": "tool",
-                "content": "正在查询知识库...",
-                "name": "query",
-                "tool_call_id": "query",
+                "content": "正在分析问题...",
+                "name": "analysis",
+                "tool_call_id": "analysis",
             },
             status="running",
         )
@@ -1211,6 +1203,62 @@ class KbGraph:
                     continue
                 node = str(event.get("node") or "")
                 values = event.get("values") or {}
+                if node == "route":
+                    yield self._message(
+                        {
+                            "id": "",
+                            "role": "tool",
+                            "content": "问题分析完成",
+                            "name": "analysis",
+                            "tool_call_id": "analysis",
+                        },
+                        status="finished",
+                    )
+                    if values.get("route") == "data":
+                        if "database" not in nodes:
+                            nodes.append("database")
+                        yield self._message(
+                            {
+                                "id": "",
+                                "role": "tool",
+                                "content": "正在生成数据库查询...",
+                                "name": "database",
+                                "tool_call_id": "database",
+                            },
+                            status="running",
+                        )
+                    else:
+                        yield self._message(
+                            {
+                                "id": "",
+                                "role": "tool",
+                                "content": "正在检索知识库...",
+                                "name": "query",
+                                "tool_call_id": "query",
+                            },
+                            status="running",
+                        )
+                elif node == "data_query":
+                    yield self._message(
+                        {
+                            "id": "",
+                            "role": "tool",
+                            "content": "数据库查询完成",
+                            "name": "database",
+                            "tool_call_id": "database",
+                        },
+                        status="finished",
+                    )
+                    yield self._message(
+                        {
+                            "id": "",
+                            "role": "tool",
+                            "content": "正在整理查询结果...",
+                            "name": "answer",
+                            "tool_call_id": "answer",
+                        },
+                        status="running",
+                    )
                 if node == "context":
                     summary = str(
                         values.get("context_summary") or ""

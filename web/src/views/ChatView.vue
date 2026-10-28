@@ -45,6 +45,15 @@ const feedback = ref({})
 const deleteTarget = ref(null)
 const confirmOpen = ref(false)
 
+const toolLabels = {
+  route: '路由',
+  query: '检索知识库',
+  database: '查询数据库',
+  context: '整理上下文',
+  review: '审查检索证据',
+  answer: '生成回答',
+}
+
 const hasMessages = computed(() => messages.value.length > 0)
 const canSend = computed(() => input.value.trim().length > 0 && !streaming.value)
 const lastAssistantId = computed(() => {
@@ -562,7 +571,7 @@ onBeforeUnmount(() => {
           <p class="welcome-kicker">KNOWLEDGE ASSISTANT</p>
           <h2>今天想从知识库里了解什么？</h2>
           <p class="welcome-desc">
-            基于已入库的制度、报告与业务文档作答。回答会展示检索片段与引用来源，你可以继续追问或让它生成报告。
+            可查询知识库文档内容，也可统计知识库数据。知识问答会展示检索片段与引用来源。
           </p>
         </div>
 
@@ -615,7 +624,7 @@ onBeforeUnmount(() => {
                     :class="{ running: tool.status === 'running' }"
                   >
                     <AppIcon :name="tool.status === 'running' ? 'refresh' : 'check'" :size="12" />
-                    {{ tool.name }}
+                    {{ toolLabels[tool.name] || tool.name }}
                     <em v-if="tool.detail">· {{ tool.detail }}</em>
                   </span>
                 </div>
@@ -724,7 +733,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-        <p class="composer-tip">回答来自知识库检索，引用来源见右侧面板。</p>
+        <p class="composer-tip">可提问知识库内容或数据；知识问答的引用来源见右侧面板。</p>
       </footer>
     </section>
 
