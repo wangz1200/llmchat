@@ -46,11 +46,9 @@ const deleteTarget = ref(null)
 const confirmOpen = ref(false)
 
 const toolLabels = {
-  route: '路由',
-  query: '检索知识库',
-  database: '查询数据库',
-  context: '整理上下文',
-  review: '审查检索证据',
+  prepare: '提取问题主旨',
+  wiki: '检索 Wiki',
+  search: '检索知识库',
   answer: '生成回答',
 }
 
@@ -571,7 +569,7 @@ onBeforeUnmount(() => {
           <p class="welcome-kicker">KNOWLEDGE ASSISTANT</p>
           <h2>今天想从知识库里了解什么？</h2>
           <p class="welcome-desc">
-            可查询知识库文档内容，也可统计知识库数据。知识问答会展示检索片段与引用来源。
+            基于知识库文档内容回答问题，展示检索片段与引用来源。
           </p>
         </div>
 
@@ -733,7 +731,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-        <p class="composer-tip">可提问知识库内容或数据；知识问答的引用来源见右侧面板。</p>
+        <p class="composer-tip">可提问知识库文档内容，引用来源见右侧面板。</p>
       </footer>
     </section>
 

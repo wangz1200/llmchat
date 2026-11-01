@@ -7,6 +7,7 @@
 - FastAPI 主服务，提供 SSE 流式问答、文件、报告、任务和用户接口
 - 知识库问答 `KbGraph`：多轮会话、历史摘要、关键词检索、父子 chunk 召回
 - 文件上传、解析、Wiki 提取、父子切片、向量化
+- PDF 直接转换为保留页面布局的语义 HTML，支持文字、表格、图片提取和跨页自然段衔接
 - 报告模板管理、报告生成、思考模式切换和 DOCX 下载
 - Milvus 向量检索与 Reranker 重排
 - MCP 基础工具服务和 Skill 编排（DB 问答、文件工具等）
@@ -22,6 +23,7 @@
 - Milvus
 - Embedding、Reranker、LLM/VLM 服务
 - Pandoc（项目已提供 `script/pandoc`，Windows/Linux 路径由 `run.py` 设置）
+- 文件解析依赖 PyMuPDF（`fitz`）、`python-docx`、`pdf2docx` 等 Python 库；PDF 转 HTML 使用 PyMuPDF 直接解析
 - Node.js 20.19+ 或 22.12+（前端）
 
 ### 配置
@@ -184,6 +186,50 @@ public/files/{file_id}/
 
 省略或传空时提取全部类型：`file.wiki`、`file.text`、`file.image`、`file.table`。
 
+### PDF 转 HTML 与 Markdown
+
+生产入口为 `app/shared/file/parser.py` 的 `convert_pdf_to_html`，通用入口 `convert_file_to_html` 的 PDF 分支使用同一实现：
+
+- 通过 PyMuPDF 直接解析 PDF，保留每页尺寸及文本、表格、图片的位置；
+- 文字保留为 HTML 文本，识别到的表格输出为原生 `<table>`，图片保存到输出 HTML 同目录的 `media/`；
+- 识别到的矢量图形以 PNG 保存，输出默认不包含 SVG；
+- 保留 `vlm` 图片描述及 `image_base_url` 参数；
+- Markdown 转换根据缩进、行距、字号和段落编号恢复自然段，仅对分页处疑似被截断的末段与首段进行衔接；
+- HTML 保留页码用于页面展示，Markdown 过滤识别出的页脚页码；中文续行不额外插入空格，英文续行保留词间空格。
+
+转换示例（在项目根目录执行，HTML、Markdown 共用相对媒体路径）：
+
+```python
+from pathlib import Path
+from app.shared.file.parser import convert_html_to_markdown_list, convert_pdf_to_html
+
+output = Path("dev/pdf2html_output/parser_test")
+html = convert_pdf_to_html("public/files/0/0.pdf", save_path=output / "0.html")
+paragraphs = convert_html_to_markdown_list(html)
+(output / "0-merged.md").write_text("\n\n".join(paragraphs), encoding="utf-8")
+```
+
+PDF 通常不包含明确的自然段标记，段落恢复和跨页衔接依据版面规则判断；复杂排版仍需人工核对。扫描型 PDF 的正文识别需结合 OCR 或 VLM。
+
+### 文档解析开发原型
+
+`dev/parse_file_graph.py` 提供 `ParseFileGraph`，当前作为独立开发原型，尚未替换生产文件同步 Graph：
+
+```text
+read → prepare → parse → wiki → text → image → table
+```
+
+- `prepare`：解析前创建文档同目录的 `media/`、`table/`；`parse` 调用共享文件解析器生成 HTML。
+- `wiki`：按完整段落累积窗口，达到 `WIKI_WINDOW_SIZE = 20000` 字符后提取，末尾不足窗口的内容仍处理；上次 Wiki 作为下次背景，每轮更新 `state.wiki`。
+- `text`：大块按完整段落累积至 `text_big_size`，不截断段落；小块按 `text_small_size` 固定长度切分，相邻小块重叠 30 字符。默认大块 3000、小块 300。
+- `image` / `table`：分别以单个图片或表格所在的 HTML 块为中心，向前、向后各按 `CHUNK_SIZE = 1000` 字符累积完整 HTML 块，逐个提炼名称；字符数按 HTML 字符串计算，首尾不足时取可用内容。结果保存相对 `public/` 的路径及名称。
+
+文本切片保存在 `state.text`，结构为：
+
+```json
+[{"text": "大块正文", "children": [{"text": "小块正文"}]}]
+```
+
 ### 父子切片
 
 `file_chunk` 使用 `id` / `pid` 表达父子关系：
@@ -211,9 +257,15 @@ overlap    = 30
 
 `KbGraph` 的检索流程：
 
-1. `context`：读取当前 `session_id` 的历史消息，生成摘要、关键词和检索改写；
-2. `pages`：用关键词与改写问题检索 Wiki 和正文章节；命中子块时回溯父块；
-3. `answer`：把父块文本按文件组装为 XML，连同历史消息一起交给模型回答。
+1. `prepare`：结合当前 `session_id` 的历史消息提取问题主旨 `subject`，将“原问题 + 主旨”保存为 `state.query`；同时保留必答项、关键词等辅助信息；
+2. `search`：直接用 `state.query` 生成检索向量，每次检索一页 Wiki（默认 20 条），再检索该页文件的文字、图片和表格片段；命中子块时回溯父块，同一父块去重；
+3. `answer`：基于检索到的 `state.chunks` 流式回答；资料未覆盖的必答项明确说明，没有相关语料时返回固定提示。
+
+流程：`question → prepare → search → answer`。
+
+Graph 节点名、SSE 工具消息的 `name` / `tool_call_id`、对话记录中的工具名称统一使用 `prepare`、`search`、`answer`；引用消息统一标识为 `search`。
+
+生产 `KbGraph` 当前只保留知识问答主流程，已删除数据问答路由、SQL 生成与执行、数据回答方法，以及相关提示词、状态字段和查询步数参数。文档内容中的统计问题仍按知识问答检索证据，知识库文件总数等元数据统计暂不提供实时查询。历史数据分支用例保存在 `dev/test_kb_data_query.py.bak`。
 
 检索结果中的引用包含：
 
@@ -235,7 +287,7 @@ overlap    = 30
 
 - 历史只读取 `user` 和 `assistant` 两种角色，`tool`、`reference` 等中间记录不会进入模型上下文；
 - 历史较长时先分块摘要，再合并为 `context_summary`；
-- 摘要、关键词和改写后的问题共同用于检索；
+- 结合历史理解指代、提取问题主旨，将“原问题 + 主旨”保存为 `state.query`，由检索节点直接使用；
 - 最新摘要写回 `chat_session.summary`，会话列表可返回该字段。
 
 ### 回答与引用
@@ -325,6 +377,7 @@ app/shared     数据库、模型、文件、Skill 通用封装
 app/state      配置与全局状态
 app/store      关系表、Milvus collection、图数据库定义
 script/mcp     独立 MCP 服务
+dev            文档解析 Graph、PDF 转换原型及回归测试
 public/skills  Skill 资源
 config         配置文件
 web            Vue 3 + Vite 前端
@@ -349,6 +402,20 @@ python test/finance_qa_test.py
 ```
 
 测试脚本会输出 Excel 报告和原始 JSONL；结果文件位于 `doc/共享东分/`。
+
+PDF 转换与跨页段落回归测试（无需启动服务或调用模型）：
+
+```bash
+python -m unittest discover -s dev -p "test_pdf2html.py" -v
+```
+
+覆盖语义 HTML 的文字、表格、图片及无 SVG 输出，以及跨页续段、自然段保留、新章节、首行缩进、空白页和普通 HTML 段落。另可运行 PDF 转 DOCX 回归：
+
+```bash
+python -m unittest discover -s dev -p "test_pdf_to_docx.py" -v
+```
+
+最近一次使用 `public/files/0/0.pdf`（15 页）验证时，Markdown 仅衔接 5 处跨页续段，保留章节与其他段落分隔。结果位于 `dev/pdf2html_output/parser_test/0.html`、`0-merged.md`，分页核对记录为同目录的 `paragraph-check.json`。
 
 ## 开发提示
 

@@ -4,7 +4,7 @@
  * 后端事件格式见 doc/chat问答接口.md：
  *   data: {"id":"…","role":"assistant","content":"…","thinking":false}
  *   data: {"id":"…","role":"assistant","content":"…","thinking":true}
- *   data: {"id":"…","role":"tool","name":"query","content":"…","status":"running"}
+ *   data: {"id":"…","role":"tool","name":"search","content":"…","status":"running"}
  *   data: {"id":"…","role":"reference","content":"[{\"name\":…,\"snippet\":…,\"score\":…}]"}
  *   data: {"id":"","role":"assistant","content":"","thinking":false,"status":"finished"}
  *

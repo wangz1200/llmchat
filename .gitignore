@@ -9,6 +9,7 @@ tmp/
 !/public/skills/
 !/public/skills/**
 /script/pandoc/
+/dev/
 /doc/
 /test/
 /data/
