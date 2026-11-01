@@ -86,6 +86,7 @@ reranker:
 lm:
   - type: llm
     name: llm
+    family: qwen
     model: gxllm
     url: http://10.133.95.100:9102/v1
     key: gxllm-5e6do9i4x04nsd
@@ -94,6 +95,7 @@ lm:
 
   - type: llm
     name: qwen3_5-122b-a10b-ali
+    family: qwen
     model: qwen3.5-122b-a10b
     url: https://dashscope.aliyuncs.com/compatible-mode/v1
     key: sk-989b8440569d4085872b19e42ca4757b
@@ -102,8 +104,20 @@ lm:
     top_p: 0.95
     top_k: 20
 
+  - type: llm
+    name: deepseek-flash
+    family: deepseek
+    model: deepseek-flash
+    url: https://api.deepseek.com
+    key: sk-06a70dff61d645fc97163226a4386146
+    max_tokens: 32768
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+
   - type: vlm
     name: vlm
+    family: qwen
     model: gxllm
     url: http://10.133.95.100:9102/v1
     key: gxllm-5e6do9i4x04nsd
@@ -112,6 +126,7 @@ lm:
 
   - type: vlm
     name: qwen3_5-122b-a10b-ali-vlm
+    family: qwen
     model: qwen3.5-122b-a10b
     url: https://dashscope.aliyuncs.com/compatible-mode/v1
     key: sk-989b8440569d4085872b19e42ca4757b
