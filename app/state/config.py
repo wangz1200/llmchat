@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 
 import yaml
@@ -285,7 +286,7 @@ class Config:
         root = Root(path=data["root"]["path"])
         server = Server(
             host=data["server"]["host"],
-            port=data["server"]["port"],
+            port=int(os.getenv("LLMCHAT_SERVER_PORT") or data["server"]["port"]),
             secret_key=data["server"]["secret_key"],
             token_key=data["server"]["token_key"],
             debug=data["server"].get("debug", False),

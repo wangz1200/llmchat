@@ -5,7 +5,7 @@
  *   data: {"id":"…","role":"assistant","content":"…","thinking":false}
  *   data: {"id":"…","role":"assistant","content":"…","thinking":true}
  *   data: {"id":"…","role":"tool","name":"search","content":"…","status":"running"}
- *   data: {"id":"…","role":"reference","content":"[{\"name\":…,\"snippet\":…,\"score\":…}]"}
+ *   data: {"id":"…","role":"reference","content":"[{\"file_id\":… ,\"name\":… ,\"chunk_ids\":…}]"}
  *   data: {"id":"","role":"assistant","content":"","thinking":false,"status":"finished"}
  *
  * 这里把后端帧转换成页面使用的语义事件：
@@ -115,9 +115,11 @@ function parseReferences(content) {
       return data
         .filter((item) => item && item.name)
         .map((item) => ({
+          file_id: String(item.file_id || ''),
           name: String(item.name),
+          url: String(item.url || ''),
           snippet: String(item.snippet || ''),
-          score: Number(item.score || 0),
+          chunk_ids: Array.isArray(item.chunk_ids) ? item.chunk_ids.map(String) : [],
         }))
     }
   } catch {
@@ -127,7 +129,7 @@ function parseReferences(content) {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((name) => ({ name, snippet: '', score: 0 }))
+    .map((name) => ({ name, url: '', snippet: '', chunk_ids: [] }))
 }
 
 export async function* streamChat({
@@ -135,7 +137,8 @@ export async function* streamChat({
   model,
   useKb = true,
   deepThinking = false,
-  score = 0.3,
+  wikiScore = 0.3,
+  chunkScore = 0.4,
   sessionId = 0,
   signal,
 } = {}) {
@@ -162,7 +165,8 @@ export async function* streamChat({
         model: resolveModel(model),
         kb: Boolean(useKb),
         thinking: Boolean(deepThinking),
-        score: Number(score) || 0,
+        wiki_score: Number(wikiScore) || 0,
+        chunk_score: Number(chunkScore) || 0,
         messages: null,
         db: null,
       }),

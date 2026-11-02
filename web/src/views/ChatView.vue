@@ -34,7 +34,7 @@ const input = ref('')
 const model = ref(activeSession.value?.model || 'qwen3_5-122b-a10b-ali')
 const useKb = ref(true)
 const deepThinking = ref(false)
-const score = ref(0.3)
+const wikiScore = ref(0.3)
 const streaming = ref(false)
 const signal = ref(null)
 const search = ref('')
@@ -166,13 +166,14 @@ function toMessage(row) {
         .filter(Boolean)
         .map((item) => {
           if (typeof item === 'string') {
-            return { name: item, snippet: '', score: 0, url: '' }
+            return { name: item, snippet: '', url: '', chunk_ids: [] }
           }
           return {
+            file_id: String(item.file_id || ''),
             name: String(item.name || ''),
             snippet: String(item.snippet || ''),
-            score: Number(item.score || 0),
             url: String(item.url || ''),
+            chunk_ids: Array.isArray(item.chunk_ids) ? item.chunk_ids.map(String) : [],
           }
         })
         .filter((item) => item.name)
@@ -361,7 +362,7 @@ async function sendMessage(override, options = {}) {
       model: model.value,
       useKb: useKb.value,
       deepThinking: deepThinking.value,
-      score: score.value,
+      wikiScore: wikiScore.value,
       sessionId: session.id,
       signal: signal.value,
     })
@@ -714,8 +715,8 @@ onBeforeUnmount(() => {
               </button>
               <label class="opt-range" title="向量检索相似度阈值">
                 阈值
-                <input v-model.number="score" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
-                <span class="mono">{{ Number(score).toFixed(2) }}</span>
+                <input v-model.number="wikiScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
+                <span class="mono">{{ Number(wikiScore).toFixed(2) }}</span>
               </label>
             </div>
 
@@ -760,11 +761,13 @@ onBeforeUnmount(() => {
           <div class="ref-top">
             <span class="ref-index">{{ index + 1 }}</span>
             <span class="ref-name">{{ ref.name }}</span>
-            <span class="ref-score">{{ Math.round((ref.score || 0) * 100) }}%</span>
             <AppIcon v-if="refHref(ref)" class="ref-download" name="download" :size="14" />
           </div>
           <p class="ref-snippet">
             {{ ref.snippet && !ref.snippet.startsWith('http') ? ref.snippet : '暂无摘要' }}
+          </p>
+          <p v-if="ref.chunk_ids?.length" class="ref-chunks">
+            引用片段：{{ ref.chunk_ids.join('、') }}
           </p>
         </component>
       </div>
@@ -1499,21 +1502,18 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.ref-score {
-  padding: 1px 6px;
-  border-radius: 999px;
-  color: var(--teal-600);
-  background: var(--teal-050);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  line-height: 16px;
-}
-
 .ref-snippet {
   margin-top: 6px;
   color: var(--ink-400);
   font-size: 11px;
   line-height: 1.7;
+}
+
+.ref-chunks {
+  margin-top: 4px;
+  color: var(--ink-500);
+  font-family: var(--font-mono);
+  font-size: 10px;
 }
 
 /* 消息操作 */

@@ -150,7 +150,8 @@ Authorization: Bearer <token>
 | `db` | 是否启用数据库问答 |
 | `thinking` | 是否开启思考模式（Qwen 系列通过 `enable_thinking` 透传） |
 | `context` | 是否加载历史并生成上下文摘要，默认 `true` |
-| `score` | 向量检索阈值 |
+| `wiki_score` | Wiki 向量检索阈值 |
+| `chunk_score` | 正文 chunk 向量检索阈值 |
 
 ## 文件与知识库
 
@@ -274,8 +275,7 @@ Graph 节点名、SSE 工具消息的 `name` / `tool_call_id`、对话记录中�
   "file_id": "1001",
   "name": "制度文件.pdf",
   "url": "/file/download?file_id=1001",
-  "snippet": "……",
-  "score": 0.93
+  "chunk_ids": ["2001", "2002"]
 }
 ```
 
