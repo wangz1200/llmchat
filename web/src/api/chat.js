@@ -118,8 +118,13 @@ function parseReferences(content) {
           file_id: String(item.file_id || ''),
           name: String(item.name),
           url: String(item.url || ''),
-          snippet: String(item.snippet || ''),
           chunk_ids: Array.isArray(item.chunk_ids) ? item.chunk_ids.map(String) : [],
+          chunks: Array.isArray(item.chunks)
+            ? item.chunks.map((chunk) => ({
+                id: String(chunk?.id || ''),
+                text: String(chunk?.text || ''),
+              }))
+            : [],
         }))
     }
   } catch {
@@ -129,7 +134,7 @@ function parseReferences(content) {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-    .map((name) => ({ name, url: '', snippet: '', chunk_ids: [] }))
+    .map((name) => ({ name, url: '', chunk_ids: [], chunks: [] }))
 }
 
 export async function* streamChat({
@@ -137,8 +142,9 @@ export async function* streamChat({
   model,
   useKb = true,
   deepThinking = false,
-  wikiScore = 0.3,
-  chunkScore = 0.4,
+  wikiScore = 0.5,
+  chunkScore = 0.5,
+  filterChunk = false,
   sessionId = 0,
   signal,
 } = {}) {
@@ -167,6 +173,7 @@ export async function* streamChat({
         thinking: Boolean(deepThinking),
         wiki_score: Number(wikiScore) || 0,
         chunk_score: Number(chunkScore) || 0,
+        filter_chunk: Boolean(filterChunk),
         messages: null,
         db: null,
       }),

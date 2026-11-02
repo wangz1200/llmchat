@@ -34,7 +34,8 @@ const input = ref('')
 const model = ref(activeSession.value?.model || 'qwen3_5-122b-a10b-ali')
 const useKb = ref(true)
 const deepThinking = ref(false)
-const wikiScore = ref(0.3)
+const wikiScore = ref(0.5)
+const filterChunk = ref(false)
 const streaming = ref(false)
 const signal = ref(null)
 const search = ref('')
@@ -46,7 +47,7 @@ const deleteTarget = ref(null)
 const confirmOpen = ref(false)
 
 const toolLabels = {
-  prepare: '提取问题主旨',
+  prepare: '分析问题意图',
   wiki: '检索 Wiki',
   search: '检索知识库',
   answer: '生成回答',
@@ -60,19 +61,56 @@ const lastAssistantId = computed(() => {
 })
 
 const refsOpen = ref(false)
+const referenceOpen = ref(false)
+const selectedReference = ref(null)
 const refsMessage = computed(() => {
-  const list = messages.value
-  for (let index = list.length - 1; index >= 0; index -= 1) {
-    const item = list[index]
-    if (item.role === 'assistant' && item.refs?.length) return item
-  }
-  return null
+  return [...messages.value].reverse().find((item) => item.role === 'assistant') || null
 })
 const refs = computed(() => refsMessage.value?.refs || [])
 
+function openReference(item) {
+  selectedReference.value = item
+  referenceOpen.value = true
+}
+
+function closeReference() {
+  referenceOpen.value = false
+  selectedReference.value = null
+}
+
 function refHref(ref) {
-  if (!ref?.url) return ''
-  return ref.url.startsWith('http') ? ref.url : `${API_BASE}${ref.url}`
+  if (ref?.url) {
+    return ref.url.startsWith('http') ? ref.url : `${API_BASE}${ref.url}`
+  }
+  if (ref?.file_id) {
+    return `${API_BASE}/file/download?file_id=${encodeURIComponent(ref.file_id)}`
+  }
+  return ''
+}
+
+function normalizeMarkdownUrl(url) {
+  const value = String(url || '').trim()
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/file\//i.test(value)) {
+    return `${API_BASE}${value.replace(/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i, '')}`
+  }
+  if (value.startsWith('/file/')) return `${API_BASE}${value}`
+  return value
+}
+
+function renderReferenceMarkdown(markdown = '') {
+  const text = String(markdown || '').replace(
+    /!\[([\s\S]*?)\]\(((?:https?:\/\/[^\s)]+)?\/file\/[^\s)]*\/media\/[^\s)]+)\)/g,
+    (_, description, url) => {
+      const alt = plainText(description, 160)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+      const src = normalizeMarkdownUrl(url).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      return `<img src="${src}" alt="${alt}">`
+    },
+  )
+  return renderMarkdown(text)
 }
 
 function renderAnswer(markdown = '') {
@@ -84,6 +122,10 @@ function renderAnswer(markdown = '') {
     .replace(
       /\]\((\/file\/download\?[^)\s]+)\)/g,
       `](${API_BASE}$1)`,
+    )
+    .replace(
+      /(!?\[[^\]]*\]\()([^\s)]+)(\))/g,
+      (_, prefix, url, suffix) => `${prefix}${normalizeMarkdownUrl(url)}${suffix}`,
     )
   return renderMarkdown(text)
 }
@@ -166,14 +208,19 @@ function toMessage(row) {
         .filter(Boolean)
         .map((item) => {
           if (typeof item === 'string') {
-            return { name: item, snippet: '', url: '', chunk_ids: [] }
+            return { name: item, url: '', chunk_ids: [], chunks: [] }
           }
           return {
             file_id: String(item.file_id || ''),
             name: String(item.name || ''),
-            snippet: String(item.snippet || ''),
             url: String(item.url || ''),
             chunk_ids: Array.isArray(item.chunk_ids) ? item.chunk_ids.map(String) : [],
+            chunks: Array.isArray(item.chunks)
+              ? item.chunks.map((chunk) => ({
+                  id: String(chunk?.id || ''),
+                  text: String(chunk?.text || ''),
+                }))
+              : [],
           }
         })
         .filter((item) => item.name)
@@ -363,6 +410,8 @@ async function sendMessage(override, options = {}) {
       useKb: useKb.value,
       deepThinking: deepThinking.value,
       wikiScore: wikiScore.value,
+      chunkScore: wikiScore.value,
+      filterChunk: filterChunk.value,
       sessionId: session.id,
       signal: signal.value,
     })
@@ -713,6 +762,17 @@ onBeforeUnmount(() => {
                 <AppIcon name="sparkles" :size="14" />
                 深度思考
               </button>
+              <button
+                class="opt-chip"
+                :class="{ active: filterChunk }"
+                type="button"
+                :disabled="streaming || !useKb"
+                :title="filterChunk ? '按相关片段筛选引用' : '按相关文件筛选引用，保留文件内全部检索片段'"
+                @click="filterChunk = !filterChunk"
+              >
+                <AppIcon name="filter" :size="14" />
+                片段筛选
+              </button>
               <label class="opt-range" title="向量检索相似度阈值">
                 阈值
                 <input v-model.number="wikiScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
@@ -740,38 +800,63 @@ onBeforeUnmount(() => {
       <header class="chat-refs-head">
         <div>
           <p class="chat-refs-title">引用来源</p>
-          <p class="chat-refs-sub">{{ refs.length }} 个片段 · 来自最新一轮回答</p>
+          <p class="chat-refs-sub">{{ refs.length }} 个文件 · 来自最新一轮回答</p>
         </div>
         <button class="icon-btn" type="button" title="收起引用" @click="refsOpen = false">
           <AppIcon name="close" :size="15" />
         </button>
       </header>
       <div class="chat-refs-list">
-        <component
-          :is="refHref(ref) ? 'a' : 'article'"
+        <article
           v-for="(ref, index) in refs"
           :key="`${ref.name}-${index}`"
           class="ref-card"
-          :class="{ 'ref-card--link': Boolean(refHref(ref)) }"
-          :href="refHref(ref) || undefined"
-          :target="refHref(ref) ? '_blank' : undefined"
-          :rel="refHref(ref) ? 'noopener' : undefined"
-          :title="refHref(ref) ? `下载 ${ref.name}` : ref.name"
+          :class="{ 'ref-card--link': Boolean(ref.chunks?.length) }"
+          :title="ref.chunks?.length ? `查看 ${ref.name} 的引用片段` : ref.name"
+          @click="openReference(ref)"
         >
           <div class="ref-top">
             <span class="ref-index">{{ index + 1 }}</span>
             <span class="ref-name">{{ ref.name }}</span>
-            <AppIcon v-if="refHref(ref)" class="ref-download" name="download" :size="14" />
+            <a
+              v-if="refHref(ref)"
+              class="ref-download-link"
+              :href="refHref(ref)"
+              target="_blank"
+              rel="noopener"
+              :title="`下载 ${ref.name}`"
+              @click.stop
+            >
+              <AppIcon class="ref-download" name="download" :size="14" />
+            </a>
           </div>
-          <p class="ref-snippet">
-            {{ ref.snippet && !ref.snippet.startsWith('http') ? ref.snippet : '暂无摘要' }}
-          </p>
           <p v-if="ref.chunk_ids?.length" class="ref-chunks">
-            引用片段：{{ ref.chunk_ids.join('、') }}
+            {{ ref.chunk_ids.length }} 个引用片段，点击查看
           </p>
-        </component>
+        </article>
       </div>
     </aside>
+
+    <div v-if="referenceOpen && selectedReference" class="reference-modal" @click.self="closeReference">
+      <section class="reference-dialog" role="dialog" aria-modal="true" aria-labelledby="reference-title">
+        <header class="reference-dialog-head">
+          <div>
+            <h2 id="reference-title">{{ selectedReference.name }}</h2>
+            <p>引用资料片段</p>
+          </div>
+          <button class="icon-btn" type="button" title="关闭" @click="closeReference">
+            <AppIcon name="close" :size="15" />
+          </button>
+        </header>
+        <div class="reference-dialog-body">
+          <article v-for="chunk in selectedReference.chunks" :key="chunk.id" class="reference-dialog-chunk">
+            <div class="reference-dialog-chunk-head">片段 {{ chunk.id }}</div>
+            <div class="reference-dialog-chunk-markdown markdown-body" v-html="renderReferenceMarkdown(chunk.text)"></div>
+          </article>
+          <p v-if="!selectedReference.chunks?.length" class="reference-empty">当前引用没有可展示的片段内容。</p>
+        </div>
+      </section>
+    </div>
 
     <ConfirmDialog
       v-model:open="confirmOpen"
@@ -1289,6 +1374,16 @@ onBeforeUnmount(() => {
   color: var(--ink-700);
 }
 
+.markdown-body :deep(img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
 .markdown-body :deep(table) {
   display: block;
   width: 100%;
@@ -1500,13 +1595,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ref-snippet {
-  margin-top: 6px;
-  color: var(--ink-400);
-  font-size: 11px;
-  line-height: 1.7;
 }
 
 .ref-chunks {
@@ -1868,8 +1956,6 @@ onBeforeUnmount(() => {
 }
 
 .chat-refs .ref-card--link {
-  color: inherit;
-  text-decoration: none;
   cursor: pointer;
 }
 
@@ -1895,6 +1981,89 @@ onBeforeUnmount(() => {
   background: var(--teal-600);
 }
 
+.ref-download-link {
+  display: inline-flex;
+  flex: none;
+}
+
+.reference-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(11, 26, 40, 0.48);
+}
+
+.reference-dialog {
+  display: flex;
+  width: min(760px, 100%);
+  max-height: min(720px, 90vh);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 24px 70px rgba(11, 26, 40, 0.24);
+}
+
+.reference-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reference-dialog-head h2 {
+  margin: 0;
+  color: var(--ink-800);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.reference-dialog-head p {
+  margin: 4px 0 0;
+  color: var(--ink-400);
+  font-size: 11px;
+}
+
+.reference-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+}
+
+.reference-dialog-chunk {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+}
+
+.reference-dialog-chunk-head {
+  margin-bottom: 6px;
+  color: var(--teal-600);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.reference-dialog-chunk-markdown {
+  color: var(--ink-700);
+  overflow-wrap: anywhere;
+}
+
+.reference-empty {
+  margin: 0;
+  color: var(--ink-400);
+  font-size: 12px;
+}
+
 .refs-toggle {
   margin-left: auto;
   display: inline-flex;
@@ -1910,7 +2079,13 @@ onBeforeUnmount(() => {
 
 @media (max-width: 1100px) {
   .chat-refs {
-    display: none;
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 55;
+    width: min(320px, calc(100vw - 20px));
+    box-shadow: -12px 0 30px rgba(11, 26, 40, 0.16);
   }
 }
 

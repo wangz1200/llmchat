@@ -31,8 +31,9 @@ class ChatReq(BaseModel):
     context: bool = True
     kb: str | int | bool | None = True
     db: str | int | list[str | int] | bool | None = None
-    wiki_score: float = Field(default=0.3, ge=0, le=1)
-    chunk_score: float = Field(default=0.4, ge=0, le=1)
+    wiki_score: float = Field(default=0.5, ge=0, le=1)
+    chunk_score: float = Field(default=0.5, ge=0, le=1)
+    filter_chunk: bool = False
 
 
 def _user_id(
@@ -212,6 +213,7 @@ async def chat_req(
             db=req.db,
             wiki_score=req.wiki_score,
             chunk_score=req.chunk_score,
+            filter_chunk=req.filter_chunk,
         ),
         headers=STREAM_HEADERS,
     )

@@ -12,7 +12,10 @@ marked.setOptions({
  */
 export function renderMarkdown(text = '') {
   const html = marked.parse(String(text || ''), { async: false })
-  return DOMPurify.sanitize(html)
+  return DOMPurify.sanitize(html, {
+    ADD_TAGS: ['img'],
+    ADD_ATTR: ['src', 'alt', 'width', 'height'],
+  })
 }
 
 /** 纯文本摘录，用于会话列表预览。 */
