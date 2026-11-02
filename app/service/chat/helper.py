@@ -612,11 +612,11 @@ class KbGraph:
             content: str,
             session_id: str | int = 0,
             user_id: str | int = 0,
-            llm: str = "llm",
+            llm: str = "default",
             score: float = 0.3,
             thinking: bool = False,
             extra: dict | None = None,
-            vector: str = "",
+            vector: str = "kb",
             context: bool = True,
     ):
         content = str(content or "").strip()
@@ -646,7 +646,11 @@ class KbGraph:
         refs: list[dict] = []
         nodes: list[str] = []
         finished = False
-        yield self._tool_message("正在提取问题主旨...", "prepare", "running")
+        yield self._tool_message(
+            content="正在提取问题主旨...",
+            name="prepare",
+            status="running",
+        )
         try:
             async for event in self.stream(
                     query=content,
@@ -662,30 +666,62 @@ class KbGraph:
                     if not is_thinking:
                         parts.append(text)
                     yield self._message(
-                        {"id": "", "role": "assistant", "content": text}, thinking=is_thinking,
+                        data={"id": "", "role": "assistant", "content": text},
+                        thinking=is_thinking,
                     )
                     continue
                 node = str(event.get("node") or "")
                 values = event.get("values") or {}
                 if node == "prepare":
-                    yield self._tool_message("问题主旨提取完成", "prepare", "finished")
-                    yield self._tool_message("正在检索 Wiki...", "wiki", "running")
+                    yield self._tool_message(
+                        content="问题主旨提取完成",
+                        name="prepare",
+                        status="finished",
+                    )
+                    yield self._tool_message(
+                        content="正在检索 Wiki...",
+                        name="wiki",
+                        status="running",
+                    )
                 elif node == "wiki":
-                    yield self._tool_message("Wiki 检索完成", "wiki", "finished")
-                    yield self._tool_message("正在检索知识库...", "search", "running")
+                    yield self._tool_message(
+                        content="Wiki 检索完成",
+                        name="wiki",
+                        status="finished",
+                    )
+                    yield self._tool_message(
+                        content="正在检索知识库...",
+                        name="search",
+                        status="running",
+                    )
                 if node and node not in nodes:
                     nodes.append(node)
                 if node == "search":
                     chunks = values.get("chunks") or {}
                     yield self._tool_message(
-                        f"检索完成：{len(chunks)} 个文件，"
-                        f"{sum(len(item['chunk']) for item in chunks.values())} 个片段",
-                        "search", "finished",
+                        content=(
+                            f"检索完成：{len(chunks)} 个文件，"
+                            f"{sum(len(item['chunk']) for item in chunks.values())} 个片段"
+                        ),
+                        name="search",
+                        status="finished",
                     )
-                    yield self._tool_message("正在筛选相关资料...", "judge", "running")
+                    yield self._tool_message(
+                        content="正在筛选相关资料...",
+                        name="judge",
+                        status="running",
+                    )
                 elif node == "judge":
-                    yield self._tool_message("相关资料筛选完成", "judge", "finished")
-                    yield self._tool_message("正在生成回答...", "answer", "running")
+                    yield self._tool_message(
+                        content="相关资料筛选完成",
+                        name="judge",
+                        status="finished",
+                    )
+                    yield self._tool_message(
+                        content="正在生成回答...",
+                        name="answer",
+                        status="running",
+                    )
                 elif node == "answer":
                     refs = [
                         dict(item)
@@ -694,7 +730,7 @@ class KbGraph:
                     ]
                     if refs:
                         yield self._message(
-                            {
+                            data={
                                 "id": "",
                                 "role": "reference",
                                 "content": json.dumps(refs, ensure_ascii=False),
@@ -703,7 +739,11 @@ class KbGraph:
                             },
                             status="finished",
                         )
-                    yield self._tool_message(f"{self.NODE_LABELS[node]}完成", node, "finished")
+                    yield self._tool_message(
+                        content=f"{self.NODE_LABELS[node]}完成",
+                        name=node,
+                        status="finished",
+                    )
             finished = True
         finally:
             self.store.add_chat_log_to_dao(
@@ -727,6 +767,8 @@ class KbGraph:
                 },
             )
         yield self._message(
-            {"id": "", "role": "assistant", "content": ""}, thinking=False, status="finished",
+            {"id": "", "role": "assistant", "content": ""},
+            thinking=False,
+            status="finished",
         )
 
