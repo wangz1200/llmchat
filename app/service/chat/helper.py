@@ -6,7 +6,7 @@
 - 资料用 <files>/<file>/<chunk> XML 传递，文件内按 chunk_id 排序；
 - 引用资料由模型在回答末尾输出，文件名从资料属性中原样复制。
 
-主图：prepare →（chat → answer | knowledge → wiki → search → judge → answer）。
+主图：analyze →（chat → answer | knowledge → wiki → search → judge → answer）。
 
 """
 
@@ -55,14 +55,14 @@ class KbState(TypedDict, total=False):
 class KbGraph:
 
     NODE_LABELS = {
-        "prepare": "分析问题意图",
+        "analyze": "分析问题意图",
         "wiki": "检索 Wiki",
         "search": "检索知识库",
         "judge": "筛选相关资料",
         "answer": "生成回答",
     }
 
-    PREPARE_PROMPT = """判断本轮是否需要查询知识库，并整理知识检索概要。
+    ANALYZE_PROMPT = """判断本轮是否需要查询知识库，并整理知识检索概要。
 
 分类规则：
 - 仅问候、致谢或闲聊，且不询问事实时，intent 设为 chat。
@@ -243,14 +243,14 @@ class KbGraph:
             pages.append(tostring(files, encoding="unicode"))
         return pages
 
-    async def _prepare(
+    async def _analyze(
             self,
             state: KbState,
             model: str = "default",
     ) -> dict[str, Any]:
         data = await asyncio.to_thread(
             self._llm_json,
-            system=self.PREPARE_PROMPT,
+            system=self.ANALYZE_PROMPT,
             user=json.dumps({
                 "history": state.get("history", []),
                 "question": state["question"],
@@ -515,14 +515,14 @@ class KbGraph:
             filter_chunk: bool = True,
     ):
         graph = StateGraph(KbState)
-        graph.add_node("prepare", partial(self._prepare, model=model))
+        graph.add_node("analyze", partial(self._analyze, model=model))
         graph.add_node("wiki", partial(self._wiki, vector=vector, wiki_score=wiki_score))
         graph.add_node("search", partial(self._search, vector=vector, chunk_score=chunk_score))
         graph.add_node("judge", partial(self._judge, model=model, filter_chunk=filter_chunk))
         graph.add_node("answer", partial(self._answer, model=model, thinking=thinking))
-        graph.add_edge(START, "prepare")
+        graph.add_edge(START, "analyze")
         graph.add_conditional_edges(
-            "prepare",
+            "analyze",
             self._intent_route,
             {"chat": "answer", "knowledge": "wiki"},
         )
@@ -681,7 +681,7 @@ class KbGraph:
         finished = False
         yield self._tool_message(
             content="正在分析问题意图...",
-            name="prepare",
+            name="analyze",
             status="running",
         )
         try:
@@ -707,10 +707,10 @@ class KbGraph:
                     continue
                 node = str(event.get("node") or "")
                 values = event.get("values") or {}
-                if node == "prepare":
+                if node == "analyze":
                     yield self._tool_message(
                         content="问题意图分析完成",
-                        name="prepare",
+                        name="analyze",
                         status="finished",
                     )
                     if values["intent"] == "chat":
