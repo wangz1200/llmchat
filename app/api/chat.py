@@ -22,13 +22,11 @@ class ChatReq(BaseModel):
 
     content: str = ""
     messages: dict | list[dict] | None = None
-    extra: dict = Field(default_factory=dict)
     session_id: str | int = 0
     model: str = "llm"
     max_tokens: int = Field(default=0, ge=0)
     recursion_limit: int = Field(default=32, ge=1)
     thinking: bool = False
-    context: bool = True
     kb: str | int | bool | None = True
     db: str | int | list[str | int] | bool | None = None
     wiki_score: float = Field(default=0.5, ge=0, le=1)
@@ -203,12 +201,10 @@ async def chat_req(
             session_id=session_id,
             user_id=_user_id(r),
             authorization=_request_authorization(r),
-            extra=shared.util.dict_(req.extra),
             llm=req.model,
             max_tokens=req.max_tokens,
             recursion_limit=req.recursion_limit,
             thinking=req.thinking,
-            context=req.context,
             kb=req.kb,
             db=req.db,
             wiki_score=req.wiki_score,

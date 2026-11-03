@@ -90,6 +90,10 @@ function refHref(ref) {
 
 function normalizeMarkdownUrl(url) {
   const value = String(url || '').trim()
+  const serverBase = 'http://<#|SERVER_BASE_URL|#>'
+  if (value.startsWith(serverBase)) {
+    return `${API_BASE}${value.slice(serverBase.length)}`
+  }
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/file\//i.test(value)) {
     return `${API_BASE}${value.replace(/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i, '')}`
   }
@@ -98,18 +102,27 @@ function normalizeMarkdownUrl(url) {
 }
 
 function renderReferenceMarkdown(markdown = '') {
-  const text = String(markdown || '').replace(
-    /!\[([\s\S]*?)\]\(((?:https?:\/\/[^\s)]+)?\/file\/[^\s)]*\/media\/[^\s)]+)\)/g,
-    (_, description, url) => {
-      const alt = plainText(description, 160)
-        .replace(/&/g, '&amp;')
-        .replace(/"/g, '&quot;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-      const src = normalizeMarkdownUrl(url).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-      return `<img src="${src}" alt="${alt}">`
-    },
-  )
+  const text = String(markdown || '')
+    .replace(
+      /!\[([\s\S]*?)\]\(((?:https?:\/\/[^\s)]+)?\/file\/[^\s)]*\/media\/[^\s)]+)\)/g,
+      (_, description, url) => {
+        const alt = plainText(description, 160)
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+        const src = normalizeMarkdownUrl(url).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+        return `<img src="${src}" alt="${alt}">`
+      },
+    )
+    .replace(
+      /^(https?:\/\/[^\s]+\/file\/\d+\/table\/[^\s]+)$/gm,
+      (_, url) => `[查看表格](${normalizeMarkdownUrl(url)})`,
+    )
+    .replace(
+      /\]\((https?:\/\/[^\s)]+|\/file\/[^\s)]+)\)/g,
+      (_, url) => `](${normalizeMarkdownUrl(url)})`,
+    )
   return renderMarkdown(text)
 }
 
@@ -350,6 +363,7 @@ function applyEvent(event, reply) {
     }
     case 'reference':
       reply.refs = event.refs
+      refsOpen.value = true
       break
     case 'done':
       reply.status = 'done'
@@ -678,6 +692,19 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="markdown-body" v-html="renderAnswer(message.content)"></div>
+                <div v-if="message.refs?.length" class="answer-references">
+                  <span class="answer-references-label">引用资料</span>
+                  <button
+                    v-for="(ref, index) in message.refs"
+                    :key="`${ref.name}-${index}`"
+                    class="answer-reference"
+                    type="button"
+                    @click="openReference(ref)"
+                  >
+                    <span class="answer-reference-index">{{ index + 1 }}</span>
+                    {{ ref.name }}
+                  </button>
+                </div>
                 <span v-if="message.status === 'streaming' && message.id === lastAssistantId" class="typing-caret"></span>
 
                 <div class="message-actions">
@@ -1527,6 +1554,53 @@ onBeforeUnmount(() => {
 
 .tool-chip.running :deep(svg) {
   animation: spin 1.1s linear infinite;
+}
+
+.answer-references {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.answer-references-label {
+  color: var(--ink-400);
+  font-size: 11px;
+}
+
+.answer-reference {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 280px;
+  padding: 4px 9px 4px 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-700);
+  background: #fff;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.answer-reference:hover {
+  border-color: var(--teal-500);
+  color: var(--teal-700);
+  background: var(--teal-050);
+}
+
+.answer-reference-index {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--teal-700);
+  background: var(--teal-100);
+  font-size: 10px;
+  font-weight: 700;
 }
 
 @keyframes spin {

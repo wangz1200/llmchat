@@ -22,6 +22,7 @@ FILE_CHUNK_TYPE = (
     FILE_IMAGE_TYPE, 
     FILE_TABLE_TYPE, 
 )
+SERVER_BASE_URL = "http://<#|SERVER_BASE_URL|#>"
 
 
 class ParseFile:
@@ -31,7 +32,6 @@ class ParseFile:
             state: State,
     ):
         self.state = state
-        self.port = self.state.config.server.port
 
     def _save_tables(
             self,
@@ -52,10 +52,7 @@ class ParseFile:
         )
         for index, table in enumerate(tables, start=1):
             file_name = f"{index}.html"
-            table["src"] = (
-                f"http://127.0.0.1:{self.port}/file/"
-                f"{file_path.parent.name}/table/{file_name}"
-            )
+            table["src"] = f"{SERVER_BASE_URL}/file/{file_path.parent.name}/table/{file_name}"
             (table_dir / file_name).write_text(
                 str(table),
                 encoding="utf-8",
@@ -67,23 +64,18 @@ class ParseFile:
             file_path: str | Path,
             vlm: str = "vlm",
             rebuild: bool = True,
-            image_base_url: str = "",
     ) -> dict:
         file_path = Path(file_path)
         if not file_path.exists():
             raise FileNotFoundError("文件不存在")
         html_path = file_path.with_suffix(".html")
-        image_base_url = image_base_url or (
-            f"http://127.0.0.1:{self.port}/file/"
-            f"{file_path.parent.name}/media/"
-        )
         rebuilt = rebuild or not html_path.is_file()
         if rebuilt:
             html = shared.file.parser.convert_file_to_html(
                 file_path=file_path,
                 save_path=html_path,
                 vlm=self.state.lm.get(vlm, None),
-                image_base_url=image_base_url,
+                image_base_url=f"{SERVER_BASE_URL}/file/{file_path.parent.name}/media/",
             )
         else:
             html = html_path.read_text(

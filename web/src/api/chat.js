@@ -106,35 +106,61 @@ export function numericSession(id) {
   return hash
 }
 
-function parseReferences(content) {
-  const text = String(content || '').trim()
-  if (!text) return []
-  try {
-    const data = JSON.parse(text)
-    if (Array.isArray(data)) {
-      return data
-        .filter((item) => item && item.name)
-        .map((item) => ({
-          file_id: String(item.file_id || ''),
-          name: String(item.name),
-          url: String(item.url || ''),
-          chunk_ids: Array.isArray(item.chunk_ids) ? item.chunk_ids.map(String) : [],
-          chunks: Array.isArray(item.chunks)
-            ? item.chunks.map((chunk) => ({
-                id: String(chunk?.id || ''),
-                text: String(chunk?.text || ''),
-              }))
-            : [],
-        }))
+function parseReferences(value) {
+  let data = value
+  for (let depth = 0; depth < 2 && typeof data === 'string'; depth += 1) {
+    const text = data.trim()
+    if (!text) return []
+    try {
+      data = JSON.parse(text)
+    } catch {
+      return text
+        .split('\n')
+        .map((name) => name.trim())
+        .filter(Boolean)
+        .map((name) => ({ name, url: '', chunk_ids: [], chunks: [] }))
     }
-  } catch {
-    /* 兼容纯文件名列表 */
   }
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((name) => ({ name, url: '', chunk_ids: [], chunks: [] }))
+
+  for (let depth = 0; depth < 3 && data && !Array.isArray(data) && typeof data === 'object'; depth += 1) {
+    const wrapped = data.references || data.refs || data.items || data.data
+    if (wrapped) {
+      data = wrapped
+    } else {
+      data = [data]
+    }
+  }
+  if (!Array.isArray(data)) return []
+
+  return data
+    .map((item) => {
+      if (typeof item === 'string') {
+        return { name: item.trim(), url: '', chunk_ids: [], chunks: [] }
+      }
+      if (!item || typeof item !== 'object') return null
+      const fileId = String(item.file_id ?? item.id ?? '')
+      const name = String(item.name || item.file_name || item.filename || (fileId ? `文件 ${fileId}` : '')).trim()
+      const rawChunks = item.chunks ?? item.chunk ?? []
+      const chunks = Array.isArray(rawChunks)
+        ? rawChunks
+        : Object.entries(rawChunks || {}).map(([id, chunk]) => (
+            typeof chunk === 'string' ? { id, text: chunk } : { id, ...chunk }
+          ))
+      const chunkIds = Array.isArray(item.chunk_ids)
+        ? item.chunk_ids.map(String)
+        : chunks.map((chunk) => String(chunk?.id || '')).filter(Boolean)
+      return {
+        file_id: fileId,
+        name,
+        url: String(item.url || ''),
+        chunk_ids: chunkIds,
+        chunks: chunks.map((chunk) => ({
+          id: String(chunk?.id || ''),
+          text: String(chunk?.text || ''),
+        })),
+      }
+    })
+    .filter((item) => item?.name)
 }
 
 export async function* streamChat({
@@ -233,7 +259,7 @@ export async function* streamChat({
           status: item.status === 'running' ? 'running' : 'done',
         })
       } else if (role === 'reference') {
-        const refs = parseReferences(item.content)
+        const refs = parseReferences(item.content ?? item.references ?? item.refs ?? item.data)
         if (refs.length) events.push({ type: 'reference', refs })
       }
       return events

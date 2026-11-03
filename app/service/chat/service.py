@@ -70,7 +70,6 @@ class ChatService:
             user_id: str | int,
             llm: str,
             thinking: bool,
-            extra: dict | None,
     ):
         if self.state is None:
             raise RuntimeError("ChatService 尚未初始化")
@@ -93,7 +92,7 @@ class ChatService:
                 "session_id": session_id,
                 "role": "user",
                 "content": content,
-                "extra": extra or {},
+                "extra": {},
                 "order": order,
                 "created_by": user_id,
             },
@@ -213,8 +212,6 @@ class ChatService:
             max_tokens: int = 0,
             recursion_limit: int = 32,
             thinking: bool = True,
-            extra: dict | None = None,
-            context: bool = True,
     ):
         if self.state is None:
             raise RuntimeError("ChatService 尚未初始化")
@@ -222,19 +219,20 @@ class ChatService:
         if not content:
             raise ValueError("内容不能为空")
         if kb:
-            if self.kb_chat is None:
-                self.kb_chat = KbGraph(state=self.state)
+            self.kb_chat = KbGraph(
+                state=self.state,
+                vector="kb",
+                session_id=session_id,
+                user_id=user_id,
+                model=llm,
+                thinking=thinking,
+                wiki_score=wiki_score,
+                chunk_score=chunk_score,
+                filter_chunk=filter_chunk,
+                recursion_limit=recursion_limit,
+            )
             async for message in self.kb_chat.chat(
                     content=content,
-                    session_id=session_id,
-                    user_id=user_id,
-                    llm=llm,
-                    wiki_score=wiki_score,
-                    chunk_score=chunk_score,
-                    filter_chunk=filter_chunk,
-                    thinking=thinking,
-                    extra=extra,
-                    context=context,
             ):
                 yield message
             return
@@ -244,7 +242,6 @@ class ChatService:
                 user_id=user_id,
                 llm=llm,
                 thinking=thinking,
-                extra=extra,
         ):
             yield message
 
