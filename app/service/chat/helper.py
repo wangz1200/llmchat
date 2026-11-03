@@ -256,6 +256,29 @@ class KbGraph:
             "context": tostring(files, encoding="unicode"),
         }
 
+    def _history(
+            self,
+    ) -> list[dict[str, str]]:
+        try:
+            rows = self.store.query_chat_log_from_dao(
+                session_id=self.session_id,
+                roles=["user", "assistant"],
+            )
+        except Exception as ex:
+            print(f"[warn] load chat history failed: {ex}", file=sys.stderr)
+            return []
+        messages = []
+        for row in rows:
+            role = str(row.get("role") or "").strip().lower()
+            content = str(row.get("content") or "").strip()
+            if role not in ("user", "assistant") or not content:
+                continue
+            messages.append({
+                "role": role,
+                "content": content,
+            })
+        return messages
+
     def _pages(
             self,
             state: KbState,
@@ -290,29 +313,6 @@ class KbGraph:
             "id": "", "role": "tool", "content": content,
             "name": name, "tool_call_id": name,
         }, status=status)
-
-    def _history(
-            self,
-    ) -> list[dict[str, str]]:
-        try:
-            rows = self.store.query_chat_log_from_dao(
-                session_id=self.session_id,
-                roles=["user", "assistant"],
-            )
-        except Exception as ex:
-            print(f"[warn] load chat history failed: {ex}", file=sys.stderr)
-            return []
-        messages = []
-        for row in rows:
-            role = str(row.get("role") or "").strip().lower()
-            content = str(row.get("content") or "").strip()
-            if role not in ("user", "assistant") or not content:
-                continue
-            messages.append({
-                "role": role,
-                "content": content,
-            })
-        return messages
 
     async def _analyze(
             self,
