@@ -256,6 +256,19 @@ class KbGraph:
             "context": tostring(files, encoding="unicode"),
         }
 
+    def _message(
+            self,
+            data: dict[str, Any],
+            **extra: Any,
+    ) -> str:
+        return json.dumps({**data, **extra}, ensure_ascii=False)
+
+    def _tool_message(self, content: str, name: str, status: str) -> str:
+        return self._message({
+            "id": "", "role": "tool", "content": content,
+            "name": name, "tool_call_id": name,
+        }, status=status)
+
     def _history(
             self,
     ) -> list[dict[str, str]]:
@@ -300,19 +313,6 @@ class KbGraph:
         if len(files):
             pages.append(tostring(files, encoding="unicode"))
         return pages
-
-    def _message(
-            self,
-            data: dict[str, Any],
-            **extra: Any,
-    ) -> str:
-        return json.dumps({**data, **extra}, ensure_ascii=False)
-
-    def _tool_message(self, content: str, name: str, status: str) -> str:
-        return self._message({
-            "id": "", "role": "tool", "content": content,
-            "name": name, "tool_call_id": name,
-        }, status=status)
 
     async def _analyze(
             self,
