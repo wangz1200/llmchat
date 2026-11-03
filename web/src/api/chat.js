@@ -168,9 +168,9 @@ export async function* streamChat({
   model,
   useKb = true,
   deepThinking = false,
-  wikiScore = 0.5,
-  chunkScore = 0.5,
-  filterChunk = false,
+  wikiScore = 0.3,
+  chunkScore = 0.55,
+  filterChunk = true,
   sessionId = 0,
   signal,
 } = {}) {

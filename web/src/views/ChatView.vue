@@ -34,8 +34,9 @@ const input = ref('')
 const model = ref(activeSession.value?.model || 'qwen3_5-122b-a10b-ali')
 const useKb = ref(true)
 const deepThinking = ref(false)
-const wikiScore = ref(0.5)
-const filterChunk = ref(false)
+const wikiScore = ref(0.3)
+const chunkScore = ref(0.55)
+const filterChunk = ref(true)
 const streaming = ref(false)
 const signal = ref(null)
 const search = ref('')
@@ -424,7 +425,7 @@ async function sendMessage(override, options = {}) {
       useKb: useKb.value,
       deepThinking: deepThinking.value,
       wikiScore: wikiScore.value,
-      chunkScore: wikiScore.value,
+      chunkScore: chunkScore.value,
       filterChunk: filterChunk.value,
       sessionId: session.id,
       signal: signal.value,
@@ -693,17 +694,23 @@ onBeforeUnmount(() => {
 
                 <div class="markdown-body" v-html="renderAnswer(message.content)"></div>
                 <div v-if="message.refs?.length" class="answer-references">
-                  <span class="answer-references-label">引用资料</span>
-                  <button
-                    v-for="(ref, index) in message.refs"
-                    :key="`${ref.name}-${index}`"
-                    class="answer-reference"
-                    type="button"
-                    @click="openReference(ref)"
-                  >
-                    <span class="answer-reference-index">{{ index + 1 }}</span>
-                    {{ ref.name }}
-                  </button>
+                  <div class="answer-references-head">
+                    <span class="answer-references-label">引用资料</span>
+                    <span class="answer-references-count">{{ message.refs.length }} 个文件</span>
+                  </div>
+                  <div class="answer-references-list">
+                    <button
+                      v-for="(ref, index) in message.refs"
+                      :key="`${ref.name}-${index}`"
+                      class="answer-reference"
+                      type="button"
+                      :title="ref.name || '未命名资料'"
+                      @click="openReference(ref)"
+                    >
+                      <span class="answer-reference-index">{{ index + 1 }}</span>
+                      <span class="answer-reference-name">{{ ref.name || '未命名资料' }}</span>
+                    </button>
+                  </div>
                 </div>
                 <span v-if="message.status === 'streaming' && message.id === lastAssistantId" class="typing-caret"></span>
 
@@ -800,10 +807,15 @@ onBeforeUnmount(() => {
                 <AppIcon name="filter" :size="14" />
                 片段筛选
               </button>
-              <label class="opt-range" title="向量检索相似度阈值">
-                阈值
+              <label class="opt-range" title="Wiki 文件检索相似度阈值">
+                Wiki
                 <input v-model.number="wikiScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
                 <span class="mono">{{ Number(wikiScore).toFixed(2) }}</span>
+              </label>
+              <label class="opt-range" title="正文片段检索相似度阈值">
+                Chunk
+                <input v-model.number="chunkScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
+                <span class="mono">{{ Number(chunkScore).toFixed(2) }}</span>
               </label>
             </div>
 
@@ -844,7 +856,7 @@ onBeforeUnmount(() => {
         >
           <div class="ref-top">
             <span class="ref-index">{{ index + 1 }}</span>
-            <span class="ref-name">{{ ref.name }}</span>
+            <span class="ref-name" :title="ref.name">{{ ref.name }}</span>
             <a
               v-if="refHref(ref)"
               class="ref-download-link"
@@ -1557,31 +1569,58 @@ onBeforeUnmount(() => {
 }
 
 .answer-references {
+  display: grid;
+  gap: 9px;
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.answer-references-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 12px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .answer-references-label {
-  color: var(--ink-400);
-  font-size: 11px;
+  color: var(--ink-700);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.answer-references-count {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-500);
+  background: #fff;
+  font-size: 10px;
+}
+
+.answer-references-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 6px;
 }
 
 .answer-reference {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 280px;
-  padding: 4px 9px 4px 5px;
+  min-width: 0;
+  padding: 6px 9px 6px 6px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 8px;
   color: var(--ink-700);
   background: #fff;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
+  text-align: left;
   cursor: pointer;
+  transition: border-color 0.16s var(--ease), background-color 0.16s var(--ease), color 0.16s var(--ease);
 }
 
 .answer-reference:hover {
@@ -1596,11 +1635,18 @@ onBeforeUnmount(() => {
   height: 17px;
   flex: none;
   place-items: center;
-  border-radius: 50%;
+  border-radius: 6px;
   color: var(--teal-700);
   background: var(--teal-100);
   font-size: 10px;
   font-weight: 700;
+}
+
+.answer-reference-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @keyframes spin {
@@ -2092,6 +2138,7 @@ onBeforeUnmount(() => {
 }
 
 .reference-dialog-head h2 {
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--ink-800);
   font-size: 15px;

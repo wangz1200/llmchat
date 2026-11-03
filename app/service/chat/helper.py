@@ -216,19 +216,28 @@ class KbGraph:
             thinking=thinking,
             temperature=temperature,
         )
-        result = model.invoke([
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ])
-        content = result.content if hasattr(result, "content") else result
-        if isinstance(content, list):
-            content = "".join(
-                str(item.get("text") or "") if isinstance(item, dict) else str(item)
-                for item in content
+        for attempt in range(3):
+            result = model.invoke([
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ])
+            content = result.content if hasattr(result, "content") else result
+            if isinstance(content, list):
+                content = "".join(
+                    str(item.get("text") or "") if isinstance(item, dict) else str(item)
+                    for item in content
+                )
+            content = str(content).strip()
+            match = re.search(
+                r"```json\s*(.*?)\s*```",
+                content,
+                flags=re.S | re.I,
             )
-        content = str(content).strip()
-        match = re.search(r"\{.*\}", content, flags=re.S)
-        return json.loads(match.group(0) if match else content)
+            try:
+                return json.loads(match.group(1) if match else content)
+            except json.JSONDecodeError:
+                if attempt == 2:
+                    raise
 
     def _context(
             self,
