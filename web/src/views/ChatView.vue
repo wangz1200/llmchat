@@ -364,7 +364,6 @@ function applyEvent(event, reply) {
     }
     case 'reference':
       reply.refs = event.refs
-      refsOpen.value = true
       break
     case 'done':
       reply.status = 'done'
@@ -770,53 +769,57 @@ onBeforeUnmount(() => {
 
           <div class="composer-bar">
             <div class="composer-opts">
-              <label class="opt-select">
-                <AppIcon name="bot" :size="14" />
-                <select v-model="model" :disabled="streaming" aria-label="选择模型">
-                  <option v-for="item in models" :key="item.value" :value="item.value">{{ item.label }}</option>
-                </select>
-              </label>
-              <button
-                class="opt-chip"
-                :class="{ active: useKb }"
-                type="button"
-                :disabled="streaming"
-                @click="useKb = !useKb"
-              >
-                <AppIcon name="book" :size="14" />
-                知识库
-              </button>
-              <button
-                class="opt-chip"
-                :class="{ active: deepThinking }"
-                type="button"
-                :disabled="streaming"
-                @click="deepThinking = !deepThinking"
-              >
-                <AppIcon name="sparkles" :size="14" />
-                深度思考
-              </button>
-              <button
-                class="opt-chip"
-                :class="{ active: filterChunk }"
-                type="button"
-                :disabled="streaming || !useKb"
-                :title="filterChunk ? '按相关片段筛选引用' : '按相关文件筛选引用，保留文件内全部检索片段'"
-                @click="filterChunk = !filterChunk"
-              >
-                <AppIcon name="filter" :size="14" />
-                片段筛选
-              </button>
-              <label class="opt-range" title="Wiki 文件检索相似度阈值">
-                Wiki
-                <input v-model.number="wikiScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
-                <span class="mono">{{ Number(wikiScore).toFixed(2) }}</span>
-              </label>
-              <label class="opt-range" title="正文片段检索相似度阈值">
-                Chunk
-                <input v-model.number="chunkScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
-                <span class="mono">{{ Number(chunkScore).toFixed(2) }}</span>
-              </label>
+              <div class="composer-opt-main">
+                <label class="opt-select">
+                  <AppIcon name="bot" :size="14" />
+                  <select v-model="model" :disabled="streaming" aria-label="选择模型">
+                    <option v-for="item in models" :key="item.value" :value="item.value">{{ item.label }}</option>
+                  </select>
+                </label>
+                <button
+                  class="opt-chip"
+                  :class="{ active: useKb }"
+                  type="button"
+                  :disabled="streaming"
+                  @click="useKb = !useKb"
+                >
+                  <AppIcon name="book" :size="14" />
+                  知识库
+                </button>
+                <button
+                  class="opt-chip"
+                  :class="{ active: deepThinking }"
+                  type="button"
+                  :disabled="streaming"
+                  @click="deepThinking = !deepThinking"
+                >
+                  <AppIcon name="sparkles" :size="14" />
+                  深度思考
+                </button>
+                <button
+                  class="opt-chip"
+                  :class="{ active: filterChunk }"
+                  type="button"
+                  :disabled="streaming || !useKb"
+                  :title="filterChunk ? '按相关片段筛选引用' : '按相关文件筛选引用，保留文件内全部检索片段'"
+                  @click="filterChunk = !filterChunk"
+                >
+                  <AppIcon name="filter" :size="14" />
+                  片段筛选
+                </button>
+              </div>
+              <div class="opt-ranges">
+                <label class="opt-range" title="Wiki 文件检索相似度阈值">
+                  Wiki
+                  <input v-model.number="wikiScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
+                  <span class="mono">{{ Number(wikiScore).toFixed(2) }}</span>
+                </label>
+                <label class="opt-range" title="正文片段检索相似度阈值">
+                  Chunk
+                  <input v-model.number="chunkScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
+                  <span class="mono">{{ Number(chunkScore).toFixed(2) }}</span>
+                </label>
+              </div>
             </div>
 
             <div class="composer-send">
@@ -1775,7 +1778,7 @@ onBeforeUnmount(() => {
 
 /* ---------- 输入区 ---------- */
 .composer-area {
-  width: min(860px, calc(100% - 52px));
+  width: min(1040px, calc(100% - 40px));
   margin: 0 auto;
   padding: 10px 0 16px;
 }
@@ -1822,13 +1825,35 @@ onBeforeUnmount(() => {
 
 .composer-opts {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.composer-opts::-webkit-scrollbar {
+  display: none;
+}
+
+.composer-opt-main {
+  display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 6px;
 }
 
+.opt-ranges {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
 .opt-select {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   height: 28px;
@@ -1851,6 +1876,7 @@ onBeforeUnmount(() => {
 
 .opt-chip {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   height: 28px;
@@ -1880,6 +1906,7 @@ onBeforeUnmount(() => {
 
 .opt-range {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 6px;
   height: 28px;
@@ -1901,6 +1928,7 @@ onBeforeUnmount(() => {
 
 .composer-send {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 8px;
 }
@@ -2000,12 +2028,21 @@ onBeforeUnmount(() => {
   }
 
   .composer-bar {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
   }
 
+  .composer-opts {
+    overflow: visible;
+  }
+
+  .composer-opt-main {
+    flex-wrap: wrap;
+  }
+
   .composer-send {
-    margin-left: auto;
+    margin-left: 0;
   }
 
   .opt-select select {
