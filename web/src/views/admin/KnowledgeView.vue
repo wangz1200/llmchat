@@ -6,24 +6,25 @@ import BaseDrawer from '@/components/BaseDrawer.vue'
 import BaseModal from '@/components/BaseModal.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import FileMarkdown from '@/components/FileMarkdown.vue'
 import PaginationBar from '@/components/PaginationBar.vue'
 import StatCard from '@/components/StatCard.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useToast } from '@/composables/useToast'
 import {
-  chunksOf,
   files,
-  parseFile,
   PARSE_STATUS,
   VECTOR_STATUS,
 } from '@/mock/db'
 import {
   deleteFile as deleteFileApi,
+  downloadFile as downloadFileApi,
+  listFileChunks,
   listFiles,
   uploadFile as uploadFileApi,
 } from '@/api/file'
 import { createTask } from '@/api/task'
-import { formatBytes, formatDateTime, relativeTime } from '@/utils/format'
+import { formatBytes, formatDateTime } from '@/utils/format'
 
 const toast = useToast()
 
@@ -119,20 +120,7 @@ watch([page, pageSize], () => {
 
 /* ---------------- 行内操作 ---------------- */
 
-const parsingId = ref(0)
 const syncingId = ref(0)
-
-async function doParse(file) {
-  parsingId.value = file.id
-  try {
-    await parseFile(file.id)
-    toast.success(`《${file.base}》解析完成，共生成 ${file.chunks} 个片段`)
-  } catch (error) {
-    toast.error(error.message || '解析失败')
-  } finally {
-    parsingId.value = 0
-  }
-}
 
 async function doSync(file) {
   syncingId.value = file.id
@@ -190,13 +178,60 @@ async function doDelete() {
 
 const detailOpen = ref(false)
 const current = ref(null)
+const downloading = ref(false)
+const currentChunks = ref([])
+const chunksLoading = ref(false)
+const chunksError = ref('')
+let chunksRequestId = 0
 
 function openDetail(file) {
   current.value = file
   detailOpen.value = true
+  loadChunks()
 }
 
-const currentChunks = computed(() => (current.value ? chunksOf(current.value) : []))
+async function doDownload() {
+  if (!current.value || downloading.value) return
+  downloading.value = true
+  try {
+    await downloadFileApi(current.value)
+  } catch (error) {
+    toast.error(error.message || '下载失败')
+  } finally {
+    downloading.value = false
+  }
+}
+
+async function loadChunks() {
+  if (!current.value || !detailOpen.value) return
+  const requestId = ++chunksRequestId
+  const fileId = current.value.id
+  currentChunks.value = []
+  chunksError.value = ''
+  chunksLoading.value = true
+  try {
+    const data = await listFileChunks(fileId)
+    if (requestId !== chunksRequestId || !detailOpen.value) return
+    currentChunks.value = (data?.list || []).map((row, index) => ({
+      id: String(row.chunk_id),
+      index: index + 1,
+      keyword: Array.isArray(row.keyword) ? row.keyword.join('、') : String(row.keyword || ''),
+      text: String(row.text || ''),
+    }))
+  } catch (error) {
+    if (requestId !== chunksRequestId || !detailOpen.value) return
+    chunksError.value = error.message || '未知错误'
+  } finally {
+    if (requestId === chunksRequestId) chunksLoading.value = false
+  }
+}
+
+watch(detailOpen, (open) => {
+  if (!open) {
+    chunksRequestId += 1
+    chunksLoading.value = false
+  }
+})
 
 /* ---------------- 上传 ---------------- */
 
@@ -301,7 +336,7 @@ async function refresh() {
         icon="checkCircle"
         tone="blue"
       />
-      <StatCard label="知识片段" :value="stats.chunks.toLocaleString()" unit="个" hint="用于向量召回" icon="database" tone="violet" />
+      <StatCard label="知识片段" :value="stats.chunks.toLocaleString()" unit="个" hint="用于知识召回" icon="database" tone="violet" />
       <StatCard label="存储占用" :value="formatBytes(stats.size)" :hint="`已向量化 ${stats.synced} 份`" icon="folder" tone="amber" />
     </div>
 
@@ -346,14 +381,13 @@ async function refresh() {
                 <div class="row-actions">
                   <button
                     class="row-btn"
-                    :class="{ syncing: syncingId === file.id }"
                     type="button"
-                    :title="syncingId === file.id ? '同步中…' : '同步向量'"
+                    :title="syncingId === file.id ? '同步中…' : '同步'"
                     :aria-label="`同步 ${file.name}`"
                     :disabled="syncingId === file.id"
                     @click="doSync(file)"
                   >
-                    <AppIcon name="refresh" :size="15" />
+                    {{ syncingId === file.id ? '同步中…' : '同步' }}
                   </button>
                   <button
                     class="row-btn danger"
@@ -362,7 +396,7 @@ async function refresh() {
                     :aria-label="`删除 ${file.name}`"
                     @click="openDelete(file)"
                   >
-                    <AppIcon name="trash" :size="15" />
+                    删除
                   </button>
                 </div>
               </td>
@@ -480,42 +514,37 @@ async function refresh() {
           </dl>
         </div>
 
-        <div class="detail-section">
+        <div v-if="current.wiki" class="detail-section">
           <div class="detail-heading">Wiki 摘要</div>
           <div class="wiki-box">{{ current.wiki }}</div>
         </div>
 
         <div class="detail-section">
           <div class="detail-heading">
-            片段预览
-            <span class="muted">前 {{ currentChunks.length }} 个</span>
+            父级片段
+            <span v-if="!chunksLoading && !chunksError" class="muted">共 {{ currentChunks.length }} 个</span>
           </div>
-          <div class="chunk-list">
+          <div v-if="chunksLoading" class="chunk-state" role="status">正在加载片段…</div>
+          <EmptyState v-else-if="chunksError" title="片段加载失败" :desc="chunksError" icon="file">
+            <button class="btn btn-ghost btn-sm" type="button" @click="loadChunks">重试</button>
+          </EmptyState>
+          <EmptyState v-else-if="!currentChunks.length" title="暂无片段" desc="文档尚未生成片段，请同步完成后重新查看。" icon="file" />
+          <div v-else class="chunk-list">
             <article v-for="chunk in currentChunks" :key="chunk.id" class="chunk-item">
               <div class="chunk-top">
                 <span class="chunk-index">#{{ chunk.index }}</span>
-                <span class="chunk-keyword">{{ chunk.keyword }}</span>
-                <span class="chunk-score">{{ chunk.score }}</span>
+                <span class="chunk-keyword" :title="chunk.keyword">{{ chunk.keyword || '正文片段' }}</span>
               </div>
-              <p class="chunk-text">{{ chunk.text }}</p>
+              <FileMarkdown class="chunk-text" :text="chunk.text || '此片段没有正文内容。'" />
             </article>
           </div>
         </div>
       </template>
 
       <template #footer>
-        <button class="btn btn-quiet btn-sm" type="button" @click="toast.info('下载功能待接入')">
+        <button class="btn btn-quiet btn-sm" type="button" :disabled="!current || downloading" @click="doDownload">
           <AppIcon name="download" :size="14" />
-          下载
-        </button>
-        <div style="flex: 1"></div>
-        <button class="btn btn-ghost btn-sm" type="button" :disabled="parsingId === current?.id" @click="current && doParse(current)">
-          <AppIcon name="play" :size="14" />
-          重新解析
-        </button>
-        <button class="btn btn-primary btn-sm" type="button" :disabled="syncingId === current?.id" @click="current && doSync(current)">
-          <AppIcon name="refresh" :size="14" />
-          同步向量
+          {{ downloading ? '下载中…' : '下载' }}
         </button>
       </template>
     </BaseDrawer>
@@ -578,8 +607,8 @@ async function refresh() {
   text-align: left;
 }
 
-.col-actions {
-  width: 112px;
+.knowledge-table .col-actions {
+  width: 136px;
 }
 
 .file-cell {
@@ -672,19 +701,24 @@ async function refresh() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink-400);
-  transition: background 0.15s ease, color 0.15s ease;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--teal-700);
+  border-radius: 4px;
+  background: var(--teal-700);
+  box-shadow: 0 2px 4px rgba(9, 88, 217, 0.16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .row-btn:hover:not(:disabled) {
-  background: #eef4ff;
-  color: #2f6fd0;
+  border-color: #003eb3;
+  background: #003eb3;
+  box-shadow: 0 3px 6px rgba(9, 88, 217, 0.24);
 }
 
 .row-btn:disabled {
@@ -692,19 +726,17 @@ async function refresh() {
   opacity: 0.5;
 }
 
-.row-btn.danger:hover {
-  background: #fdf1f1;
-  color: #d64545;
+.row-btn.danger:hover:not(:disabled) {
+  border-color: var(--red-500);
+  background: var(--red-100);
+  box-shadow: 0 2px 4px rgba(169, 75, 67, 0.12);
 }
 
-.row-btn.syncing svg {
-  animation: row-spin 0.9s linear infinite;
-}
-
-@keyframes row-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.row-btn.danger {
+  border-color: #e7b7b2;
+  background: #fff4f2;
+  box-shadow: none;
+  color: var(--red-600);
 }
 
 .filter-select {
@@ -891,17 +923,114 @@ async function refresh() {
   white-space: nowrap;
 }
 
-.chunk-score {
-  color: var(--ink-300);
-  font-family: var(--font-mono);
-  font-size: 10px;
+.chunk-state {
+  padding: 24px 12px;
+  color: var(--ink-400);
+  text-align: center;
+  font-size: 12px;
 }
 
 .chunk-text {
-  color: var(--ink-400);
-  font-size: 11.5px;
-  line-height: 1.7;
+  color: var(--ink-700);
+  font-size: 12px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
 }
+
+.chunk-text :deep(h1),
+.chunk-text :deep(h2),
+.chunk-text :deep(h3),
+.chunk-text :deep(h4),
+.chunk-text :deep(h5),
+.chunk-text :deep(h6) {
+  margin: 16px 0 8px;
+  color: var(--ink-900);
+  line-height: 1.5;
+}
+
+.chunk-text :deep(h1) { font-size: 1.5em; }
+.chunk-text :deep(h2) { font-size: 1.3em; }
+.chunk-text :deep(h3) { font-size: 1.15em; }
+.chunk-text :deep(h4),
+.chunk-text :deep(h5),
+.chunk-text :deep(h6) { font-size: 1em; }
+
+.chunk-text :deep(p),
+.chunk-text :deep(ul),
+.chunk-text :deep(ol) {
+  margin: 0 0 10px;
+}
+
+.chunk-text :deep(ul),
+.chunk-text :deep(ol) {
+  padding-left: 22px;
+}
+
+.chunk-text :deep(ul) { list-style: disc; }
+.chunk-text :deep(ol) { list-style: decimal; }
+
+.chunk-text :deep(blockquote) {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--ink-500);
+  background: var(--surface-2);
+}
+
+.chunk-text :deep(code) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.chunk-text :deep(pre) {
+  margin: 10px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--surface-2);
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.chunk-text :deep(pre code) {
+  padding: 0;
+  background: none;
+}
+
+.chunk-text :deep(table) {
+  display: block;
+  margin: 10px 0;
+  overflow-x: auto;
+}
+
+.chunk-text :deep(th),
+.chunk-text :deep(td) {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.chunk-text :deep(th) { background: var(--surface-2); }
+.chunk-text :deep(a) { text-decoration: underline; }
+
+.chunk-text :deep(img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0;
+}
+
+.chunk-text :deep(hr) {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.chunk-text :deep(> :first-child) { margin-top: 0; }
+.chunk-text :deep(> :last-child) { margin-bottom: 0; }
 
 @media (max-width: 760px) {
   .filter-select {

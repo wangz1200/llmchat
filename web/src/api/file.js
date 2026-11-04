@@ -47,6 +47,15 @@ export function listFiles({
   return requestJSON(`/file/list?${params.toString()}`)
 }
 
+export function listFileChunks(fileId) {
+  const params = new URLSearchParams({
+    file_id: String(fileId),
+    parent: 'true',
+    type: 'file.text',
+  })
+  return requestJSON(`/file/chunk?${params.toString()}`)
+}
+
 export function syncFile(fileId, { rebuild = false, chunkSize = 3000 } = {}) {
   return requestJSON('/file/sync', {
     method: 'POST',
@@ -63,6 +72,44 @@ export function deleteFile(fileId) {
   return requestJSON(`/file?file_id=${encodeURIComponent(fileId)}`, {
     method: 'DELETE',
   })
+}
+
+export async function downloadFile(file) {
+  const token = getToken()
+  const response = await fetch(
+    `${API_BASE}/file/download?file_id=${encodeURIComponent(file.id)}`,
+    {
+      headers: token
+        ? { Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}` }
+        : {},
+    },
+  )
+  if (!response.ok) {
+    let message = `下载失败（HTTP ${response.status}）`
+    try {
+      const data = await response.json()
+      message = data.detail || data.msg || message
+    } catch {
+      /* 非 JSON 响应 */
+    }
+    throw new Error(message)
+  }
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  const ext = String(file.ext || '').replace(/^\./, '')
+  const name = String(file.name || '').trim() || '文档'
+  anchor.href = url
+  anchor.download = ext && !name.toLowerCase().endsWith(`.${ext.toLowerCase()}`)
+    ? `${name}.${ext}`
+    : name
+  try {
+    document.body.appendChild(anchor)
+    anchor.click()
+  } finally {
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 }
 
 export function uploadFile({

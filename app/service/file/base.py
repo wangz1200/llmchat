@@ -274,6 +274,7 @@ class QueryFileChunkFromDao:
             type_: Literal["file.text", "file.image", "file.table"]
             | list[Literal["file.text", "file.image", "file.table"]]
             | None = None,
+            parent: bool = False,
             tx: sa.Connection | None = None,
     ) -> list[dict]:
         if not chunk_id and not file_id:
@@ -302,6 +303,8 @@ class QueryFileChunkFromDao:
         if type_:
             v_ = shared.util.list_(type_)
             conditions.append(t_file_chunk.c.type.in_(v_))
+        if parent:
+            conditions.append(t_file_chunk.c.pid == 0)
         stmt = stmt.where(*conditions)
         with self.state.dao.begin(tx=tx) as tx_:
             return self.state.dao.list_(

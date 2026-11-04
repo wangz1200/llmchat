@@ -25,7 +25,7 @@ import { renderMarkdown } from '@/utils/markdown'
 
 const toast = useToast()
 
-const activeTab = ref('content')
+const activeTab = ref('template')
 
 /* ---------------- 通用映射 ---------------- */
 
@@ -423,21 +423,21 @@ async function submitCreate() {
     <div class="tabs">
       <button
         class="tab"
-        :class="{ active: activeTab === 'content' }"
-        type="button"
-        @click="activeTab = 'content'"
-      >
-        正文管理
-        <span class="tab-count">{{ reportTotal }}</span>
-      </button>
-      <button
-        class="tab"
         :class="{ active: activeTab === 'template' }"
         type="button"
         @click="activeTab = 'template'"
       >
         模板管理
         <span class="tab-count">{{ templateTotal }}</span>
+      </button>
+      <button
+        class="tab"
+        :class="{ active: activeTab === 'content' }"
+        type="button"
+        @click="activeTab = 'content'"
+      >
+        正文管理
+        <span class="tab-count">{{ reportTotal }}</span>
       </button>
     </div>
 

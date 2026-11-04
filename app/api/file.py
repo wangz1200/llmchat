@@ -400,6 +400,26 @@ async def download_file_req(
         raise fa.HTTPException(status_code=500, detail=str(ex)) from ex
 
 
+def get_file_chunk(
+        r: fa.Request,
+        file_id: list[str | int] = fa.Query(...),
+):
+    res = Result()
+    try:
+        list_ = file_service.store.query_file_chunk_from_dao(
+            file_id=file_id,
+            type_="file.text",
+            parent=True,
+        )
+        res.data = {
+            "list": list_
+        }
+    except Exception as ex:
+        res.code = -1
+        res.msg = str(ex)
+    return res
+
+
 def get_file_table_req(
         file_id: str | int,
         name: str,
@@ -480,6 +500,11 @@ def init(
         path="",
         endpoint=delete_file_req,
         methods=["DELETE"],
+    )
+    router.add_api_route(
+        path="/chunk",
+        endpoint=get_file_chunk,
+        methods=["GET"],
     )
     router.add_api_route(
         path="/parse",
