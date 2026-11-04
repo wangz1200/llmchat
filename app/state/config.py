@@ -29,7 +29,8 @@ class Server:
 @dataclass
 class Domain:
 
-    url: str = ""
+    kb_url: str = ""
+    db_url: str = ""
 
 
 @dataclass
@@ -296,7 +297,8 @@ class Config:
         if not isinstance(domain_data, dict):
             raise ValueError("配置中的 domain 段必须是对象")
         domain = Domain(
-            url=str(domain_data.get("url") or "").strip(),
+            kb_url=str(domain_data.get("kb_url") or "").strip(),
+            db_url=str(domain_data.get("db_url") or "").strip(),
         )
         dao_data = data.get("dao")
         if not isinstance(dao_data, dict):

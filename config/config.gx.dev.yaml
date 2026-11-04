@@ -137,4 +137,5 @@ lm:
 
     
 domain:
-  url:
+  kb_url: http://127.0.0.1/kb/check
+  db_url: http://127.0.0.1/db/check

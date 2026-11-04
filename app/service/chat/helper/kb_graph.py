@@ -17,7 +17,7 @@ import json
 import re
 import sys
 import time
-from functools import partial
+import httpx
 from typing import Any, TypedDict
 from xml.etree.ElementTree import Element, SubElement, tostring
 from langchain_core.messages import (
@@ -30,8 +30,6 @@ from langgraph.graph import END, START, StateGraph
 
 from app import shared
 from app.state import State
-from app.store import FileChunkTable, FileTable
-from app.shared.file.parser import convert_html_to_markdown_list
 from app.service.file.base import QueryFileChunkFromDao, QueryFileFromDao
 from app.service.chat.base import ChatStore
 
@@ -128,6 +126,7 @@ class KbGraph:
             self,
             state: State,
             vector: str = "kb",
+            kb: str | int | bool = True,
             session_id: str | int = 0,
             user_id: str | int = 0,
             model: str = "default",
@@ -141,10 +140,17 @@ class KbGraph:
             recursion_limit: int = 32,
     ):
         self.state = state
-        self.query_file_from_dao = QueryFileFromDao(state=self.state)
-        self.query_chunk_from_dao = QueryFileChunkFromDao(state=self.state)
-        self.store = ChatStore(state=self.state)
+        self.query_file_from_dao = QueryFileFromDao(
+            state=self.state,
+        )
+        self.query_chunk_from_dao = QueryFileChunkFromDao(
+            state=self.state,
+        )
+        self.store = ChatStore(
+            state=self.state,
+        )
         self.vector = vector
+        self.kb = kb
         self.session_id = session_id
         self.user_id = user_id
         self.model = model
@@ -160,7 +166,62 @@ class KbGraph:
         self.history = []
 
     def _check(self):
-        ...
+        if self.files == "SUPER":
+            return
+        url = str(
+            getattr(self.state.config.domain, "kb_url", "") or ""
+        ).strip()
+        self.files = []
+        if not url or not self.user_id:
+            return
+        try:
+            response = httpx.get(
+                url,
+                params={
+                    "user_id": self.user_id,
+                    "kb": self.kb,
+                },
+                timeout=10,
+                follow_redirects=True,
+            )
+            if response.status_code != 200:
+                raise RuntimeError(f"HTTP {response.status_code}")
+            body = response.json()
+        except Exception as ex:  # noqa: BLE001
+            print(f"[warn] load user kb files failed: {ex}", file=sys.stderr)
+            return
+        data = body.get("data", body) if isinstance(body, dict) else body
+        if isinstance(data, dict):
+            for key in ("file_id", "files", "file_ids", "file_list", "list", "data"):
+                if key in data:
+                    data = data[key]
+                    break
+            else:
+                data = [data]
+        if data == "SUPER":
+            self.files = "SUPER"
+            return
+        if not isinstance(data, (list, tuple)):
+            data = [data]
+        files = []
+        for item in data:
+            if isinstance(item, dict):
+                value = item.get("file_id") or item.get("id")
+            elif isinstance(item, (list, tuple)):
+                for value in item:
+                    value = str(value or "").strip()
+                    if value:
+                        files.append(value)
+                continue
+            else:
+                value = item
+            value = str(value or "").strip()
+            if value == "SUPER":
+                self.files = "SUPER"
+                return
+            if value:
+                files.append(value)
+        self.files = list(dict.fromkeys(files))
 
     def _embed_query(
             self,
@@ -170,11 +231,19 @@ class KbGraph:
         for attempt in range(3):
             try:
                 response = self.state.embedder.embed(text=text)
-                data = response.get("data") if isinstance(response, dict) else None
+                data = (
+                    response.get("data") 
+                    if isinstance(response, dict) 
+                    else None
+                )
                 if not isinstance(data, list) or not data:
                     raise ValueError("Embedding 服务返回结果为空")
                 item = data[0]
-                embedding = item.get("embedding") if isinstance(item, dict) else item
+                embedding = (
+                    item.get("embedding") 
+                    if isinstance(item, dict) 
+                    else item
+                )
                 if not isinstance(embedding, list) or not embedding:
                     raise ValueError("Embedding 响应格式错误")
                 return embedding
@@ -217,11 +286,23 @@ class KbGraph:
             temperature=temperature,
         )
         for attempt in range(3):
-            result = model.invoke([
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ])
-            content = result.content if hasattr(result, "content") else result
+            result = model.invoke(
+                [
+                    {
+                        "role": "system",
+                        "content": system,
+                    },
+                    {
+                        "role": "user",
+                        "content": user,
+                    },
+                ]
+            )
+            content = (
+                result.content
+                if hasattr(result, "content")
+                else result
+            )
             if isinstance(content, list):
                 content = "".join(
                     str(item.get("text") or "") if isinstance(item, dict) else str(item)
@@ -261,13 +342,25 @@ class KbGraph:
             data: dict[str, Any],
             **extra: Any,
     ) -> str:
-        return json.dumps({**data, **extra}, ensure_ascii=False)
+        return json.dumps(
+            {
+                **data,
+                **extra,
+            },
+            ensure_ascii=False,
+        )
 
     def _tool_message(self, content: str, name: str, status: str) -> str:
-        return self._message({
-            "id": "", "role": "tool", "content": content,
-            "name": name, "tool_call_id": name,
-        }, status=status)
+        return self._message(
+            {
+                "id": "",
+                "role": "tool",
+                "content": content,
+                "name": name,
+                "tool_call_id": name,
+            },
+            status=status,
+        )
 
     def _history(
             self,
@@ -286,10 +379,12 @@ class KbGraph:
             content = str(row.get("content") or "").strip()
             if role not in ("user", "assistant") or not content:
                 continue
-            messages.append({
-                "role": role,
-                "content": content,
-            })
+            messages.append(
+                {
+                    "role": role,
+                    "content": content,
+                }
+            )
         return messages
 
     def _pages(
@@ -321,14 +416,19 @@ class KbGraph:
         data = await asyncio.to_thread(
             self._llm_json,
             system=self.ANALYZE_PROMPT,
-            user=json.dumps({
-                "history": state.get("history", []),
-                "question": state["question"],
-            }, ensure_ascii=False),
+            user=json.dumps(
+                {
+                    "history": state.get("history", []),
+                    "question": state["question"],
+                },
+                ensure_ascii=False,
+            ),
             model=self.model,
             thinking=False,
             temperature=0.6,
         )
+        if data["intent"] == "knowledge":
+            await asyncio.to_thread(self._check)
         return {
             "intent": data["intent"],
             "query": data["query"],
@@ -338,27 +438,48 @@ class KbGraph:
             self,
             state: KbState,
     ) -> dict[str, Any]:
+        unrestricted = self.files == "SUPER"
+        file_ids = [] if unrestricted else list(dict.fromkeys(
+            str(item).strip()
+            for item in self.files
+            if str(item).strip()
+        ))
+        if not unrestricted and not file_ids:
+            return {
+                "wiki": {},
+                "wiki_page": 0,
+                "wiki_count": 0,
+            }
         embedding = await asyncio.to_thread(
             self._embed_query,
             state["query"],
         )
         wiki = {}
         page_no = 0
-        limit = self.wiki_page_size or 16384
-        while True:
+        batch_size = self.wiki_page_size or 1000
+        batch_size = max(1, min(int(batch_size), 1000))
+        batches = [None] if unrestricted else [
+            file_ids[start:start + batch_size]
+            for start in range(0, len(file_ids), batch_size)
+        ]
+        for batch in batches:
+            filter_ = 'type == "file.wiki"'
+            if batch is not None:
+                filter_ += " and file_id in [" + ",".join(batch) + "]"
             rows = await asyncio.to_thread(
                 self.state.vector.search,
                 emb=embedding,
                 collection=self.vector,
-                fields=["file_id", ],
-                filter_='type == "file.wiki"',
-                limit=limit,
+                fields=["file_id"],
+                filter_=filter_,
+                limit=16384 if batch is None else len(batch),
                 score=self.wiki_score,
-                offset=page_no * limit,
+                offset=0,
             )
+            page_no += 1
+            if not rows:
+                continue
             file_id = [str(row["file_id"]) for row in rows]
-            if not file_id:
-                break
             files = await asyncio.to_thread(
                 self.query_file_from_dao,
                 file_id=file_id,
@@ -368,10 +489,9 @@ class KbGraph:
                 for row in files
             }
             for id_ in file_id:
-                wiki[id_] = {"name": names.get(id_) or ""}
-            page_no += 1
-            if not self.wiki_page_size or len(rows) < limit:
-                break
+                wiki[id_] = {
+                    "name": names.get(id_) or "",
+                }
         return {
             "wiki": wiki,
             "wiki_page": page_no,
@@ -384,9 +504,11 @@ class KbGraph:
     ) -> dict[str, Any]:
         wiki = state.get("wiki", {}) or {}
         file_id = list(wiki.keys())
+        if self.files != "SUPER" and not file_id:
+            return {"chunks": {}}
         filter_ = (
             f"file_id in [{','.join(str(id_) for id_ in file_id)}]"
-        ) if file_id else None
+        ) if self.files != "SUPER" else None
         embedding = await asyncio.to_thread(
             self._embed_query,
             state["query"],
@@ -406,6 +528,8 @@ class KbGraph:
             if str(row["pid"]) not in ("", "0") else str(row["id"])
             for row in rows
         })
+        if not chunk_id:
+            return {"chunks": {}}
         rows = await asyncio.to_thread(
             self.query_chunk_from_dao,
             chunk_id=[int(id_) for id_ in chunk_id],
@@ -447,17 +571,22 @@ class KbGraph:
     ) -> dict[str, Any]:
         chunks = state.get("chunks") or {}
         if not chunks:
-            return {"references": []}
+            return {
+                "references": [],
+            }
         selected: dict[str, set[str]] = {}
         for page in self._pages(state):
             data = await asyncio.to_thread(
                 self._llm_json,
                 self.REVIEW_CHUNK_PROMPT if self.filter_chunk else self.REVIEW_FILE_PROMPT,
-                json.dumps({
-                    "question": state["question"],
-                    "query": state.get("query", ""),
-                    "material": page,
-                }, ensure_ascii=False),
+                json.dumps(
+                    {
+                        "question": state["question"],
+                        "query": state.get("query", ""),
+                        "material": page,
+                    },
+                    ensure_ascii=False,
+                ),
                 self.model,
             )
             for item in data.get("references") or []:
@@ -505,8 +634,17 @@ class KbGraph:
                 "本次知识库检索未找到与问题直接相关的资料，"
                 "暂时无法可靠作答。"
             )
-            writer({"content": answer, "thinking": False})
-            return {"answer": answer, "context": "", "references": []}
+            writer(
+                {
+                    "content": answer,
+                    "thinking": False,
+                }
+            )
+            return {
+                "answer": answer,
+                "context": "",
+                "references": [],
+            }
         context = self._context(chunks)["context"] if chunks else ""
         model = self._model(
             model=self.model,
@@ -540,7 +678,12 @@ class KbGraph:
                 or ""
             )
             if reasoning:
-                writer({"content": reasoning, "thinking": True})
+                writer(
+                    {
+                        "content": reasoning,
+                        "thinking": True,
+                    }
+                )
             content = chunk.content
             if isinstance(content, list):
                 content = "".join(
@@ -549,7 +692,12 @@ class KbGraph:
                 )
             content = str(content or "")
             if content:
-                writer({"content": content, "thinking": False})
+                writer(
+                    {
+                        "content": content,
+                        "thinking": False,
+                    }
+                )
                 answer_parts.append(content)
         return {
             "answer": "".join(answer_parts).strip(),
@@ -586,7 +734,10 @@ class KbGraph:
         graph.add_conditional_edges(
             "analyze",
             self._intent_route,
-            {"chat": "answer", "knowledge": "wiki"},
+            {
+                "chat": "answer",
+                "knowledge": "wiki",
+            },
         )
         graph.add_edge("wiki", "search")
         graph.add_edge("search", "review")
@@ -625,7 +776,11 @@ class KbGraph:
                     }
                 continue
             node, values = next(iter(event.items()))
-            yield {"type": "node", "node": node, "values": values or {}}
+            yield {
+                "type": "node",
+                "node": node,
+                "values": values or {},
+            }
 
     async def chat(
             self,
@@ -676,7 +831,11 @@ class KbGraph:
                     if not is_thinking:
                         parts.append(text)
                     yield self._message(
-                        data={"id": "", "role": "assistant", "content": text},
+                        data={
+                            "id": "",
+                            "role": "assistant",
+                            "content": text,
+                        },
                         thinking=is_thinking,
                     )
                     continue
@@ -771,7 +930,10 @@ class KbGraph:
                     "extra": {
                         "tools": {
                             "calls": [
-                                {"name": name, "status": "finished"}
+                                {
+                                    "name": name,
+                                    "status": "finished",
+                                }
                                 for name in nodes
                             ],
                         },
@@ -784,7 +946,11 @@ class KbGraph:
                 },
             )
         yield self._message(
-            {"id": "", "role": "assistant", "content": ""},
+            {
+                "id": "",
+                "role": "assistant",
+                "content": "",
+            },
             thinking=False,
             status="finished",
         )
