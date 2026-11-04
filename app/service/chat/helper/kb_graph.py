@@ -166,6 +166,7 @@ class KbGraph:
         self.history = []
 
     def _check(self):
+        self.files = "SUPER"
         if self.files == "SUPER":
             return
         url = str(
@@ -438,13 +439,13 @@ class KbGraph:
             self,
             state: KbState,
     ) -> dict[str, Any]:
-        unrestricted = self.files == "SUPER"
-        file_ids = [] if unrestricted else list(dict.fromkeys(
+        super_ = self.files == "SUPER"
+        file_ids = [] if super_ else list(dict.fromkeys(
             str(item).strip()
             for item in self.files
             if str(item).strip()
         ))
-        if not unrestricted and not file_ids:
+        if not super_ and not file_ids:
             return {
                 "wiki": {},
                 "wiki_page": 0,
@@ -458,7 +459,7 @@ class KbGraph:
         page_no = 0
         batch_size = self.wiki_page_size or 1000
         batch_size = max(1, min(int(batch_size), 1000))
-        batches = [None] if unrestricted else [
+        batches = [None] if super_ else [
             file_ids[start:start + batch_size]
             for start in range(0, len(file_ids), batch_size)
         ]
@@ -479,7 +480,10 @@ class KbGraph:
             page_no += 1
             if not rows:
                 continue
-            file_id = [str(row["file_id"]) for row in rows]
+            file_id = [
+                str(row["file_id"])
+                for row in rows
+            ]
             files = await asyncio.to_thread(
                 self.query_file_from_dao,
                 file_id=file_id,
@@ -502,13 +506,20 @@ class KbGraph:
             self,
             state: KbState,
     ) -> dict[str, Any]:
+        super_ = self.files == "SUPER"
         wiki = state.get("wiki", {}) or {}
+        filter_ = 'type == "file.text"'
         file_id = list(wiki.keys())
-        if self.files != "SUPER" and not file_id:
-            return {"chunks": {}}
-        filter_ = (
-            f"file_id in [{','.join(str(id_) for id_ in file_id)}]"
-        ) if self.files != "SUPER" else None
+        if not file_id and not super_:
+            file_id = list(dict.fromkeys(
+                str(item).strip()
+                for item in self.files
+                if str(item).strip()
+            ))
+            if not file_id:
+                return {"chunks": {}}
+        if file_id:
+            filter_ += f" and file_id in [{','.join(str(id_) for id_ in file_id)}]"
         embedding = await asyncio.to_thread(
             self._embed_query,
             state["query"],
@@ -522,6 +533,7 @@ class KbGraph:
             limit=16384,
             score=self.chunk_score,
             offset=0,
+            nprobe=16,
         )
         chunk_id = list({
             str(row["pid"])

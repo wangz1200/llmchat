@@ -122,6 +122,7 @@ class Milvus(Vector):
             metric_type: str = "COSINE",
             score: float = 0.5,
             offset: int = 0,
+            nprobe: int | None = None,
             **kwargs,
     ):
         if not isinstance(emb[0], list):
@@ -132,6 +133,12 @@ class Milvus(Vector):
         else:
             radius = score
             range_filter = 1
+        params = {
+            "radius": radius,
+            "range_filter": range_filter,
+        }
+        if nprobe is not None:
+            params["nprobe"] = nprobe
         res = self.client.search(
             collection_name=collection,
             data=emb,
@@ -142,10 +149,7 @@ class Milvus(Vector):
             output_fields=fields,
             search_params={
                 "metric_type": metric_type,
-                "params": {
-                    "radius": radius,
-                    "range_filter": range_filter,
-                }
+                "params": params,
             }
         )
         data = []
