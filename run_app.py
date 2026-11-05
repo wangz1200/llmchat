@@ -1,5 +1,4 @@
-"""应用入口
-"""
+"""应用服务启动入口。"""
 
 import argparse
 import os
@@ -11,12 +10,12 @@ import multiprocessing
 if os.name == "nt":
     os.environ.setdefault(
         "PYPANDOC_PANDOC",
-        str(Path("./script/pandoc/windows/pandoc.exe").absolute())
+        str(Path(__file__).resolve().parent / "script/pandoc/windows/pandoc.exe")
     )
 else:
     os.environ.setdefault(
         "PYPANDOC_PANDOC",
-        str(Path("./script/pandoc/linux/pandoc").absolute())
+        str(Path(__file__).resolve().parent / "script/pandoc/linux/pandoc")
     )
 
 import uvicorn
@@ -50,6 +49,13 @@ def positive_int(value: str) -> int:
     return value
 
 
+def port_number(value: str) -> int:
+    value = int(value)
+    if not 1 <= value <= 65535:
+        raise argparse.ArgumentTypeError("port 必须在 1 到 65535 之间")
+    return value
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="启动 llmchat 服务",
@@ -74,6 +80,11 @@ def parse_args() -> argparse.Namespace:
         default=False,
         help="调试模式：开启代码热重载与 DEBUG 日志",
     )
+    parser.add_argument(
+        "-p", "--port",
+        type=port_number,
+        help="服务端口，默认使用配置文件中的 server.port",
+    )
     return parser.parse_args()
 
 
@@ -82,16 +93,14 @@ if __name__ == "__main__":
     os.environ["CONFIG_PATH"] = str(
         Path(args.config).expanduser().resolve()
     )
+    if args.port is not None:
+        os.environ["LLMCHAT_SERVER_PORT"] = str(args.port)
 
 
 # 加载配置
 CONFIG_FILE = os.getenv("CONFIG_PATH", "./config/config.oversea.yaml")
 CONFIG = Config.load_from_yaml(file_path=CONFIG_FILE)
 CONFIG.root.path = str(Path(__file__).parent.absolute())
-
-# 关闭 MCP 相关能力：不初始化 Skill 服务、不注册 Skill 路由。
-# 由 run_without_mcp.py 设置 LLMCHAT_DISABLE_MCP=1。
-DISABLE_MCP = os.getenv("LLMCHAT_DISABLE_MCP") == "1"
 
 
 @asynccontextmanager
@@ -125,11 +134,6 @@ async def lifespan(app: FastAPI):
         task_service,
         report_service,
     ]
-    if DISABLE_MCP:
-        print("[startup] mcp disabled: skip skill service", flush=True)
-    else:
-        from app.service.skill import skill as skill_service
-        services.append(skill_service)
     for s in services:
         s.init(state)
     print("[startup] init routes ...", flush=True)
@@ -139,11 +143,6 @@ async def lifespan(app: FastAPI):
     file_api.init(app)
     task_api.init(app)
     report_api.init(app)
-    if not DISABLE_MCP:
-        from app.api import skill as skill_api
-        skill_api.init(app)
-    else:
-        print("[startup] mcp disabled: skip skill routes", flush=True)
     print("[startup] done", flush=True)
     yield
 
@@ -174,127 +173,6 @@ def create_app() -> FastAPI:
     return app
 
 
-def start_task_worker(
-        config: str | Path,
-        owner_pid: int = 0,
-):
-    from app.service.task import TaskWorker
-    worker = TaskWorker(
-        config=config,
-    )
-    worker.run(
-        owner_pid=owner_pid,
-    )
-
-
-def process_is_running(pid: int) -> bool:
-    """判断进程是否真实存活，排除 Linux zombie。"""
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-
-        process_query_limited_information = 0x1000
-        still_active = 259
-        kernel32 = ctypes.windll.kernel32
-        kernel32.OpenProcess.argtypes = [
-            wintypes.DWORD,
-            wintypes.BOOL,
-            wintypes.DWORD,
-        ]
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.GetExitCodeProcess.argtypes = [
-            wintypes.HANDLE,
-            ctypes.POINTER(wintypes.DWORD),
-        ]
-        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CloseHandle.restype = wintypes.BOOL
-        handle = kernel32.OpenProcess(
-            process_query_limited_information,
-            False,
-            pid,
-        )
-        if not handle:
-            return False
-        try:
-            exit_code = wintypes.DWORD()
-            if not kernel32.GetExitCodeProcess(
-                    handle,
-                    ctypes.byref(exit_code),
-            ):
-                return False
-            return exit_code.value == still_active
-        finally:
-            kernel32.CloseHandle(handle)
-
-    try:
-        os.kill(pid, 0)
-    except (OSError, ProcessLookupError):
-        return False
-    stat = Path(f"/proc/{pid}/stat")
-    if stat.exists():
-        try:
-            tail = stat.read_text(
-                encoding="utf-8",
-                errors="ignore",
-            ).rsplit(")", 1)[-1]
-            parts = tail.strip().split()
-            return not parts or parts[0] not in {"Z", "X", "x"}
-        except OSError:
-            return False
-    else:
-        return True
-
-
-def start_task_worker_process(
-        config: str | Path,
-) -> multiprocessing.Process:
-    """启动由当前主进程直接管理的任务工作进程。"""
-    owner_pid = os.getpid()
-    process = multiprocessing.Process(
-        target=start_task_worker,
-        args=(config, owner_pid),
-        name="task-worker",
-    )
-    process.start()
-    return process
-
-
-def stop_process(
-        process: multiprocessing.Process | None,
-):
-    """关闭当前主进程启动的子进程。"""
-    if process is None:
-        return
-
-    if process.is_alive():
-        if os.name == "nt":
-            import subprocess
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-        else:
-            process.terminate()
-        process.join(timeout=5)
-    if process.is_alive():
-        process.kill()
-        process.join(timeout=5)
-
-
-def stop_task_worker_process(
-        process: multiprocessing.Process | None,
-):
-    """关闭当前主进程启动的任务工作进程。"""
-    stop_process(
-        process=process,
-    )
-
-
 def main(
         workers: int = 1,
         debug: bool = False,
@@ -302,19 +180,15 @@ def main(
     """主入口函数"""
     if debug:
         os.environ["APP_DEBUG"] = "1"
-    task_worker = start_task_worker_process(config=CONFIG_FILE)
-    try:
-        uvicorn.run(
-            app="run:app",
-            host="0.0.0.0",
-            port=CONFIG.server.port,
-            workers=1 if debug else workers,
-            reload=debug,
-            log_level="debug" if debug else "info",
-            timeout_worker_healthcheck=60,
-        )
-    finally:
-        stop_task_worker_process(task_worker)
+    uvicorn.run(
+        app="run_app:app",
+        host="0.0.0.0",
+        port=CONFIG.server.port,
+        workers=1 if debug else workers,
+        reload=debug,
+        log_level="debug" if debug else "info",
+        timeout_worker_healthcheck=60,
+    )
 
 
 app = create_app()

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import sqlalchemy as sa
 
 from app import shared
+from app.shared.task import task_queue
 from app.state import State
 from app.store import TaskLogTable, TaskTable, UserTable
 
@@ -522,7 +525,7 @@ class AddTaskToCache:
                 value["token"] = token
             self.state.redis.push(
                 data=value,
-                name=queue_name,
+                name=task_queue(queue_name, item.get("type") or item.get("task_type")),
             )
 
 
@@ -566,6 +569,67 @@ class TaskStore:
         self.add_task_to_cache = AddTaskToCache(
             state=self.state,
         )
+
+
+class TaskProgress:
+
+    def __init__(
+            self,
+            state: State,
+            task_id: str | int = 0,
+            user_id: str | int = 0,
+    ):
+        self.state = state
+        self.task_id = int(task_id or 0)
+        self.user_id = int(user_id or 0)
+        self.store = TaskStore(
+            state=self.state,
+        )
+
+    def __call__(
+            self,
+            remark: str,
+            status: str = "running",
+    ) -> None:
+        if not self.task_id:
+            return
+        with self.state.dao.begin() as tx:
+            self.store.update_task_to_dao(
+                data={
+                    "id": self.task_id,
+                    "status": status,
+                    "remark": remark,
+                },
+                tx=tx,
+            )
+            self.store.add_task_log_to_dao(
+                data={
+                    "id": shared.sid.new(),
+                    "task_id": self.task_id,
+                    "status": status,
+                    "remark": remark,
+                    "created_by": self.user_id,
+                    "created_at": shared.util.date.now(),
+                },
+                tx=tx,
+            )
+
+    @contextmanager
+    def node(
+            self,
+            name: str,
+    ):
+        self(remark=f"开始{name}")
+        try:
+            yield
+        except Exception as ex:
+            self(
+                remark=f"{name}失败：{ex}",
+                status="error",
+            )
+            raise
+        else:
+            self(remark=f"{name}完成")
 
 
 class AddTask:
@@ -627,6 +691,8 @@ class ResetTask:
         )
         if not tasks:
             raise ValueError("任务不存在")
+        if any(item.get("task_status") == "running" for item in tasks):
+            raise ValueError("任务正在执行，不能重复入队")
         values = [
             {
                 "id": item["task_id"],
@@ -682,16 +748,12 @@ class Task:
             user_id: int,
             remark: str,
     ) -> None:
-        self.store.add_task_log_to_dao(
-            data={
-                "id": shared.sid.new(),
-                "task_id": task_id,
-                "status": "running",
-                "remark": remark,
-                "created_by": user_id,
-                "created_at": shared.util.date.now(),
-            },
+        progress = TaskProgress(
+            state=self.state,
+            task_id=task_id,
+            user_id=user_id,
         )
+        progress(remark=remark)
 
     def run(
             self,

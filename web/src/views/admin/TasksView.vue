@@ -100,12 +100,34 @@ function mapTask(row) {
 }
 
 let timer = 0
+let listRequestId = 0
 
 async function loadTasks() {
+  const requestId = ++listRequestId
   try {
     const data = await listTasks({ pageNo: 1, pageSize: 500 })
-    const rows = data?.list || []
-    tasks.splice(0, tasks.length, ...rows.map(mapTask))
+    const rows = [...(data?.list || [])]
+    let pageNo = 2
+    while (rows.length < Number(data?.total || 0)) {
+      const next = await listTasks({ pageNo, pageSize: 500 })
+      if (requestId !== listRequestId) return
+      if (!next?.list?.length) break
+      rows.push(...next.list)
+      pageNo += 1
+    }
+    if (requestId !== listRequestId) return
+    const previous = new Map(tasks.map(task => [task.id, task]))
+    const mapped = rows.map(row => {
+      const value = mapTask(row)
+      const existing = previous.get(value.id)
+      return existing ? Object.assign(existing, { ...value, logs: existing.logs }) : value
+    })
+    tasks.splice(0, tasks.length, ...mapped)
+    if (detailOpen.value && current.value) {
+      current.value = tasks.find(task => task.id === current.value.id) || null
+      if (current.value) await loadTaskLogs(current.value.id)
+      else detailOpen.value = false
+    }
   } catch (error) {
     toast.error(`任务列表加载失败：${error.message || '未知错误'}`)
   }
@@ -119,7 +141,11 @@ onMounted(() => {
   }, 2000)
 })
 
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  listRequestId += 1
+  logRequestId += 1
+})
 
 /* ---------------- 操作 ---------------- */
 
@@ -180,21 +206,30 @@ async function doDelete() {
 
 const detailOpen = ref(false)
 const current = ref(null)
+let logRequestId = 0
 
 async function openDetail(task) {
   current.value = task
   detailOpen.value = true
+  await loadTaskLogs(task.id)
+}
+
+async function loadTaskLogs(taskId) {
+  const requestId = ++logRequestId
   try {
-    const data = await taskLogs(task.id)
+    const data = await taskLogs(taskId)
+    if (requestId !== logRequestId || !detailOpen.value || current.value?.id !== taskId) return
     const rows = data?.list || []
-    task.logs = rows.map((row) => ({
+    current.value.logs = rows.map((row) => ({
       id: row.log_id,
       status: String(row.log_status || ''),
       remark: String(row.log_remark || ''),
       time: Number(row.datetime || 0) * 1000,
     }))
-  } catch {
-    task.logs = []
+  } catch (error) {
+    if (requestId === logRequestId && detailOpen.value && current.value?.id === taskId) {
+      toast.error(`任务日志加载失败：${error.message || '未知错误'}`)
+    }
   }
 }
 
@@ -210,15 +245,34 @@ function prettyData(data) {
 
 const formOpen = ref(false)
 const saving = ref(false)
-const form = reactive({ name: '', type: 'file.parse', remark: '', data: '{\n  "collection": "llmchat_kb"\n}' })
+function defaultTaskData(taskType) {
+  return prettyData(taskType === 'file.sync' ? {
+    file_id: '',
+    llm: 'qwen3_5-122b-a10b-ali',
+    vlm: 'qwen3_5-122b-a10b-ali-vlm',
+    vector: 'kb',
+    rebuild: false,
+    chunk_size: 3000,
+    split_size: 300,
+    overlap: 30,
+    type_: ['file.wiki', 'file.text'],
+  } : {})
+}
+
+const form = reactive({ name: '', type: 'file.sync', remark: '', data: defaultTaskData('file.sync') })
 const error = ref('')
+
+watch(() => form.type, (taskType) => {
+  form.data = defaultTaskData(taskType)
+  error.value = ''
+})
 
 function openCreate() {
   Object.assign(form, {
     name: '',
-    type: 'file.parse',
+    type: 'file.sync',
     remark: '',
-    data: '{\n  "collection": "llmchat_kb"\n}',
+    data: defaultTaskData('file.sync'),
   })
   error.value = ''
   formOpen.value = true
@@ -235,6 +289,21 @@ async function save() {
   } catch {
     error.value = '任务参数不是合法的 JSON'
     return
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    error.value = '任务参数必须是 JSON 对象'
+    return
+  }
+  if (form.type === 'file.sync') {
+    const fileIds = Array.isArray(data.file_id) ? data.file_id : [data.file_id]
+    if (!fileIds.length || fileIds.some((id) => !/^[1-9]\d*$/.test(String(id ?? '')))) {
+      error.value = '请在任务参数中填写有效的 file_id，可填写单个文件 ID 或 ID 数组'
+      return
+    }
+    if (typeof data.llm !== 'string' || !data.llm.trim()) {
+      error.value = '请在任务参数中填写 llm 模型名称'
+      return
+    }
   }
   error.value = ''
   saving.value = true
@@ -256,7 +325,7 @@ async function save() {
     <div class="page-head">
       <div>
         <h1 class="page-title">任务管理</h1>
-        <p class="page-desc">文档解析、向量同步、知识库重建与报告生成任务都在这里排队执行，可查看日志与重试。</p>
+        <p class="page-desc">文件同步任务统一完成文档解析、切片和知识同步，支持查看执行日志与重试。</p>
       </div>
       <div class="page-actions">
         <label class="switch auto-switch">
@@ -499,7 +568,7 @@ async function save() {
         <div class="field">
           <label class="field-label" for="task-data">任务参数（JSON）</label>
           <textarea id="task-data" v-model="form.data" class="textarea mono" rows="6" spellcheck="false"></textarea>
-          <span class="field-hint">对应 task.data 字段，后续接入后端会原样提交。</span>
+          <span class="field-hint">{{ form.type === 'file.sync' ? '填写已上传文档的 file_id；文件同步任务会完成解析、切片与知识同步。' : '不同类型任务需要的字段不同，参数会原样提交给执行器。' }}</span>
         </div>
       </div>
 

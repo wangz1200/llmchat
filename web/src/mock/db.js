@@ -28,13 +28,15 @@ export const USER_STATUS_LABELS = {
 }
 
 export const TASK_TYPES = [
-  { value: 'file.parse', label: '文档解析' },
-  { value: 'file.sync', label: '向量同步' },
-  { value: 'kb.rebuild', label: '知识库重建' },
+  { value: 'file.sync', label: '文件同步' },
   { value: 'report.generate', label: '报告生成' },
 ]
 
-export const TASK_TYPE_LABELS = Object.fromEntries(TASK_TYPES.map((item) => [item.value, item.label]))
+export const TASK_TYPE_LABELS = {
+  'file.parse': '文档解析',
+  'kb.rebuild': '知识库重建',
+  ...Object.fromEntries(TASK_TYPES.map((item) => [item.value, item.label])),
+}
 
 export const TASK_STATUS = {
   waitting: { label: '排队中', tone: 'gray', progressTone: 'amber' },
@@ -48,12 +50,6 @@ export const PARSE_STATUS = {
   parsing: { label: '解析中', tone: 'amber' },
   pending: { label: '待解析', tone: 'gray' },
   failed: { label: '解析失败', tone: 'red' },
-}
-
-export const VECTOR_STATUS = {
-  synced: { label: '已向量化', tone: 'teal' },
-  pending: { label: '待同步', tone: 'gray' },
-  failed: { label: '同步失败', tone: 'red' },
 }
 
 /* ---------------- 本地列表 ---------------- */
@@ -82,10 +78,8 @@ export function fileStats() {
   const total = files.length
   const parsed = files.filter((item) => item.parseStatus === 'parsed').length
   const chunks = files.reduce((sum, item) => sum + (Number(item.chunks) || 0), 0)
-  const size = files.reduce((sum, item) => sum + (Number(item.size) || 0), 0)
   const pending = files.filter((item) => item.parseStatus !== 'parsed').length
-  const synced = files.filter((item) => item.vectorStatus === 'synced').length
-  return { total, parsed, chunks, size, pending, synced }
+  return { total, parsed, chunks, pending }
 }
 
 export function taskStats() {
@@ -110,7 +104,6 @@ export function overviewStats() {
     taskRate: task.rate,
     runningTasks: task.running,
     todayConversations: conversationTrend[conversationTrend.length - 1]?.value || 0,
-    storage: file.size,
   }
 }
 

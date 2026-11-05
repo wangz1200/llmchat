@@ -5,12 +5,11 @@
 主要能力：
 
 - FastAPI 主服务，提供 SSE 流式问答、文件、报告、任务和用户接口
-- 知识库问答 `KbGraph`：多轮会话、历史摘要、关键词检索、父子 chunk 召回
+- 知识库问答 `KbAgent`：多轮会话、历史摘要、关键词检索、父子 chunk 召回
 - 文件上传、解析、Wiki 提取、父子切片、向量化
 - PDF 直接转换为保留页面布局的语义 HTML，支持文字、表格、图片提取和跨页自然段衔接
 - 报告模板管理、报告生成、思考模式切换和 DOCX 下载
 - Milvus 向量检索与 Reranker 重排
-- MCP 基础工具服务和 Skill 编排（DB 问答、文件工具等）
 - 海外报告助手 Web 前端：登录、问答、知识管理、报告管理、任务管理、用户管理
 
 ## 快速启动
@@ -22,7 +21,7 @@
 - Redis
 - Milvus
 - Embedding、Reranker、LLM/VLM 服务
-- Pandoc（项目已提供 `script/pandoc`，Windows/Linux 路径由 `run.py` 设置）
+- Pandoc（项目已提供 `script/pandoc`，Windows/Linux 路径由 `run_app.py` 设置）
 - 文件解析依赖 PyMuPDF（`fitz`）、`python-docx`、`pdf2docx` 等 Python 库；PDF 转 HTML 使用 PyMuPDF 直接解析
 - Node.js 20.19+ 或 22.12+（前端）
 
@@ -41,27 +40,86 @@
 ### 启动后端
 
 ```bash
-python run.py --config ./config/config.gx.dev.yaml --workers 1
-```
-
-也可以先启动 MCP 服务（DB 问答、Skill 工具需要）：
-
-```bash
-python -m script.mcp.server --config ./config/config.gx.dev.yaml --workers 1
+python run_app.py --config ./config/config.gx.dev.yaml --workers 1
 ```
 
 通过环境变量指定配置：
 
 ```powershell
 $env:CONFIG_PATH = ".\config\config.gx.dev.yaml"
-python run.py
+python run_app.py
 ```
 
 开发调试：
 
 ```bash
-python run.py --config ./config/config.gx.dev.yaml --workers 1 --debug
+python run_app.py --config ./config/config.gx.dev.yaml --workers 1 --debug
 ```
+
+覆盖应用端口：
+
+```bash
+python run_app.py --config ./config/config.gx.dev.yaml --port 20000
+```
+
+### 独立任务进程
+
+`app/task` 负责独立任务进程的启动、调度和全局限流，通过任务执行层调用 `app/agent` 内的业务 Agent，完成文件同步和报告生成，复用现有服务与基础组件，不回调 FastAPI。一条命令同时启动两类任务进程：
+
+目录按职责分类，根目录仅保留启动入口：
+
+```text
+app/task/
+├─ core/
+│  ├─ launcher.py         参数解析与子进程管理
+│  ├─ worker.py           队列消费、全局限流与任务执行
+│  └─ runtime.py          配置、数据库和运行资源初始化
+└─ handler/
+   ├─ sync_file.py        SyncFileTask：任务参数读取及同步进度日志适配
+   └─ report.py           ReportTask：报告任务的生成、保存及导出编排
+```
+
+业务 Agent 统一放在 `app/agent`，由服务和任务执行层引用：
+
+```text
+app/agent/
+├─ qa/
+│  ├─ kb.py               KbAgent：知识库问答
+│  └─ db.py               DbAgent：数据库问答
+├─ file.py                SyncFileAgent：文件解析、提取和同步
+└─ report.py              ReportAgent：报告生成
+```
+
+Agent 统一在构造函数中接收业务输入和运行配置。图节点与条件路由只接收各自的 state，不通过 `partial` 传递额外配置；Agent 内的辅助函数也统一使用成员方法。执行时调用无参的 `KbAgent.chat()`、`DbAgent.chat()`、`ReportAgent.generate()` 或 `SyncFileAgent.run()`。
+
+`SyncFileAgent` 是独立业务 Agent。模型、文件范围、切片和向量集合等参数保存在实例属性中，`SyncFileState` 只传递文件内容、提取结果、切片及最终结果等节点数据。图按校验 → 解析 → Wiki → 正文 → 图片 → 表格 → 切片 → 事务写库 → 向量同步 → 完成执行。创建 Agent 时传入业务参数，通过 `run()` 执行；图不读取任务记录，也不管理队列、任务状态或任务日志。任务执行层 `SyncFileTask` 负责读取任务参数、创建 Agent 并通过进度回调写日志；队列消费、状态更新和并发限制由 Worker 负责。API 可直接使用该 Agent。底层格式转换和数据库、向量库访问继续使用现有基础组件；构造参数 `vector=""` 可跳过向量节点，`type_` 控制提取类型。
+
+```bash
+python run_task.py --config ./config/config.gx.dev.yaml
+```
+
+默认文件同步、报告生成的全局上限均为 1，各启动一个执行进程。分别设置上限时，启动入口自动拉起对应数量的进程：
+
+```bash
+python run_task.py --config ./config/config.gx.dev.yaml --sync-concurrency 2 --report-concurrency 1
+```
+
+可选 `--type file.sync` 或 `--type report.generate` 仅启动某一类。
+
+应用和任务分别通过根目录的 `run_app.py`、`run_task.py` 启动，任务调度代码位于 `app/task`。
+
+- 一个启动入口统一管理两类执行进程；`--concurrency N` 设置两类的默认上限，`--sync-concurrency`、`--report-concurrency` 可分别覆盖。上例自动启动 2 个同步进程和 1 个报告进程，多个启动入口仍共享数据库中的全局上限。
+- 两类任务使用不同 Redis 队列：`<redis.name>:file.sync`、`<redis.name>:report.generate`，达到同步上限不会阻塞报告任务。`--queue` 可覆盖队列前缀，必须与生产端一致。
+- Redis 消息沿用任务记录的字段名，用户和创建时间分别为 `created_by`、`created_at`，与数据库保持一致。
+- 各类型共享数据库 `task_concurrency` 表中的上限和占用数，事务加锁申请/释放名额；多个任务进程使用同一数据库时，全局合计不会突破上限。启动时自动创建此表。
+- 同类进程应使用相同的 `--concurrency`；仅当该类型没有在途任务时，允许通过启动参数更新共享上限。
+- 任务状态写入 `task`，开始、完成、失败和业务阶段日志写入 `task_log`；单个任务失败不会终止消费。
+- Redis 连接异常后等待 `--retry-delay` 秒重试；`--poll-timeout` 控制阻塞取任务的超时，默认 5 秒。
+- Ctrl+C / SIGTERM 统一停止获取新任务，等待全部在途任务完成后退出；再次发送退出信号会强制终止子进程。任一子进程启动失败或意外退出时，入口停止其他子进程并以失败状态退出。
+
+主服务不再自动启动旧 Worker，`/task/run` 改为提交到队列。部署更新时需重启主服务并停止旧 Worker；旧公共队列内的待执行任务可在任务页面重新入队，转入类型队列。
+
+全局名额不依赖自动过期，避免长任务被误判过期后突破并发上限。若任务进程被强制终止，`running` 状态和名额会保留；确认该类型的执行进程全部停止后，再将中断任务置为失败并重置 `task_concurrency.active`，随后重启并重新入队。正常成功或失败会自动释放名额。
 
 ### 启动前端
 
@@ -103,7 +161,6 @@ npm run build
 | --- | --- | --- |
 | 主服务（GX / 共享财务） | `config.gx.dev.yaml` | `20000` |
 | 主服务（海外） | `config.oversea.dev.yaml` | `21000` |
-| MCP（GX） | `config.gx.dev.yaml` | `21001` |
 | 前端开发服务 | `web/vite.config.js` | `5174` |
 
 实际端口以配置文件为准。
@@ -135,7 +192,6 @@ Authorization: Bearer <token>
 | Report | `POST /report`、`PUT /report`、`DELETE /report` | 新建、更新、删除报告 |
 | Report | `GET /report/download?report_id=` | 下载报告 DOCX |
 | Report | `/report/template`、`/report/template/upload` | 模板查询、新建、上传 |
-| Skill | `POST /skill` | 调用指定 Skill |
 | Task | `/task`、`/task/log` | 任务及任务日志 |
 | User | `/user` | 用户管理 |
 
@@ -256,7 +312,7 @@ overlap    = 30
 
 ### 检索与引用
 
-`KbGraph` 的检索流程：
+`KbAgent` 的检索流程：
 
 1. `prepare`：结合当前 `session_id` 的历史消息提取问题主旨 `subject`，将“原问题 + 主旨”保存为 `state.query`；同时保留必答项、关键词等辅助信息；
 2. `search`：直接用 `state.query` 生成检索向量，每次检索一页 Wiki（默认 20 条），再检索该页文件的文字、图片和表格片段；命中子块时回溯父块，同一父块去重；
@@ -266,7 +322,7 @@ overlap    = 30
 
 Graph 节点名、SSE 工具消息的 `name` / `tool_call_id`、对话记录中的工具名称统一使用 `prepare`、`search`、`answer`；引用消息统一标识为 `search`。
 
-生产 `KbGraph` 当前只保留知识问答主流程，已删除数据问答路由、SQL 生成与执行、数据回答方法，以及相关提示词、状态字段和查询步数参数。文档内容中的统计问题仍按知识问答检索证据，知识库文件总数等元数据统计暂不提供实时查询。历史数据分支用例保存在 `dev/test_kb_data_query.py.bak`。
+生产 `KbAgent` 当前只保留知识问答主流程，已删除数据问答路由、SQL 生成与执行、数据回答方法，以及相关提示词、状态字段和查询步数参数。文档内容中的统计问题仍按知识问答检索证据，知识库文件总数等元数据统计暂不提供实时查询。历史数据分支用例保存在 `dev/test_kb_data_query.py.bak`。
 
 检索结果中的引用包含：
 
@@ -312,7 +368,7 @@ Graph 节点名、SSE 工具消息的 `name` / `tool_call_id`、对话记录中�
 
 ### 生成
 
-报告生成入口在 `app/service/report/help.py`（`ReportGraph`），流程：
+报告生成入口在 `app/agent/report.py`（`ReportAgent`），流程：
 
 ```text
 background → plan → research → write → validate → repair → assemble → docx
@@ -331,42 +387,9 @@ background → plan → research → write → validate → repair → assemble 
 
 前端“报告管理”包含“正文管理”和“模板管理”两个页签，支持创建报告、查看状态、下载 DOCX。
 
-## Skill 与 MCP
+## Skill 资源
 
-Skill 资源位于：
-
-```text
-public/skills/{skill_name}/
-  SKILL.md
-  agents/openai.yaml
-```
-
-当前主要 Skill：
-
-- `kb-qa`：知识库问答（MCP 工具链，保留用于 Skill 场景）
-- `db-qa`：数据库问答，发现数据表、核验字段并执行只读 SQL
-- `generate-report`：报告生成
-
-MCP 通用数据库工具：
-
-- `dao_table_list`
-- `dao_table_definition_show`
-- `dao_sql_execute`
-
-知识库专用工具：
-
-- `dao_kb_table_list`
-- `dao_kb_table_definition_show`
-- `dao_kb_sql_execute`
-
-其他工具：
-
-- `io_read`、`io_write`
-- `vector_search`、`vector_file_wiki_search`
-- `dao_file_wiki_search`
-- `task_log_add`
-
-说明：主服务 `/chat/chat` 的知识库问答当前走 `KbGraph`，不经过 MCP；MCP 工具链主要用于 Skill、DB 问答和需要显式工具调用的场景。
+`public/skills` 中保留知识库问答、数据库问答和报告生成的提示词与资源文件，`app/shared/skill` 提供文件加载和资源管理。应用业务执行统一由 `app/agent` 负责。
 
 ## 目录结构
 
@@ -376,15 +399,14 @@ app/service    业务服务（chat / file / report / task / user）
 app/shared     数据库、模型、文件、Skill 通用封装
 app/state      配置与全局状态
 app/store      关系表、Milvus collection、图数据库定义
-script/mcp     独立 MCP 服务
 dev            文档解析 Graph、PDF 转换原型及回归测试
 public/skills  Skill 资源
 config         配置文件
 web            Vue 3 + Vite 前端
 test           接口与问答测试脚本
 doc            测试问题、报告和业务文档
-run.py         主服务入口
-run_without_mcp.py  无 MCP 启动入口
+run_app.py     应用服务启动入口
+run_task.py    文件同步、报告生成任务启动入口
 ```
 
 ## 测试
@@ -426,8 +448,6 @@ python -m unittest discover -s dev -p "test_pdf_to_docx.py" -v
 
 ## 开发提示
 
-- 主问答走 `KbGraph`；只有 Skill/DB 场景需要 MCP。
-- MCP 与主服务应使用同一份配置，DB 问答需先启动 MCP。
 - 向量参数直接使用 Milvus collection 名称，不做别名映射。
 - 文件同步参数 `split_size` 必须大于 0，`overlap` 必须小于 `split_size`。
 - 修改前端接口地址时，同时检查 `web/src/api/http.js` 和 `web/vite.config.js`。

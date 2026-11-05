@@ -414,7 +414,8 @@ async function sendMessage(override, options = {}) {
   input.value = ''
   autoGrow()
   streaming.value = true
-  signal.value = { cancelled: false }
+  const requestController = new AbortController()
+  signal.value = requestController
   scrollToBottom(true)
 
   try {
@@ -427,34 +428,40 @@ async function sendMessage(override, options = {}) {
       chunkScore: chunkScore.value,
       filterChunk: filterChunk.value,
       sessionId: session.id,
-      signal: signal.value,
+      signal: requestController.signal,
     })
     for await (const event of stream) {
-      if (signal.value?.cancelled) break
+      if (requestController.signal.aborted) break
       applyEvent(event, reply)
       scrollToBottom()
     }
-    if (!signal.value?.cancelled) {
+    if (!requestController.signal.aborted) {
       reply.status = 'done'
       if (!reply.content) reply.content = '服务已结束本次请求，但没有返回可展示的文本。'
     }
   } catch (error) {
-    reply.status = 'error'
-    reply.content += `\n\n> 生成失败：${error.message || '未知错误'}`
+    if (requestController.signal.aborted || error.name === 'AbortError') {
+      reply.status = 'stopped'
+    } else {
+      reply.status = 'error'
+      reply.content += `\n\n> 生成失败：${error.message || '未知错误'}`
+    }
   } finally {
     if (reply.status === 'streaming') reply.status = 'stopped'
-    streaming.value = false
-    signal.value = null
     reply.thinkingOpen = false
     session.updatedAt = Date.now()
-    scrollToBottom(true)
-    nextTick(() => composerRef.value?.focus())
+    if (signal.value === requestController) {
+      streaming.value = false
+      signal.value = null
+      scrollToBottom(true)
+      nextTick(() => composerRef.value?.focus())
+    }
   }
 }
 
 function stopGenerating() {
   if (!signal.value) return
-  signal.value.cancelled = true
+  signal.value.abort()
   streaming.value = false
   const last = messages.value[messages.value.length - 1]
   if (last && last.status === 'streaming') last.status = 'stopped'
@@ -519,7 +526,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (signal.value) signal.value.cancelled = true
+  signal.value?.abort()
 })
 </script>
 
@@ -529,9 +536,9 @@ onBeforeUnmount(() => {
     <aside class="chat-side" :class="{ open: sidebarOpen }">
       <div class="chat-side-head">
         <button class="brand brand-button" type="button" @click="router.push('/admin/overview')">
-          <span class="brand-mark">海</span>
+          <span class="brand-mark">成</span>
           <span class="brand-text">
-            <span class="brand-name">海外报告助手</span>
+            <span class="brand-name">成果报告AI助手</span>
             <span class="brand-sub">智能问答工作台</span>
           </span>
         </button>
@@ -650,7 +657,7 @@ onBeforeUnmount(() => {
 
             <div class="message-main">
               <div v-if="message.role === 'assistant'" class="message-meta">
-                <span class="strong">海外报告助手</span>
+                <span class="strong">成果报告AI助手</span>
                 <StatusBadge v-if="message.status === 'streaming'" tone="amber">生成中</StatusBadge>
                 <StatusBadge v-else-if="message.status === 'stopped'" tone="gray">已停止</StatusBadge>
                 <StatusBadge v-else-if="message.status === 'error'" tone="red">生成失败</StatusBadge>

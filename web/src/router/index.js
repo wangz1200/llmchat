@@ -45,7 +45,7 @@ const routes = [
         path: 'knowledge',
         name: 'knowledge',
         component: KnowledgeView,
-        meta: { title: '知识管理', desc: '上传、解析与向量化文档，管理知识库片段。' },
+        meta: { title: '知识管理', desc: '上传和同步文档，管理知识库片段。' },
       },
       {
         path: 'reports',
@@ -81,8 +81,8 @@ router.beforeEach((to) => {
 router.afterEach((to) => {
   const title = to.meta.title
   document.title = title
-  ? `${title} · 海外报告助手`
-  : '海外报告助手 · 智能问答与报告生成平台'
+  ? `${title} · 成果报告AI助手`
+  : '成果报告AI助手 · 智能问答与报告生成平台'
 })
 
 export default router

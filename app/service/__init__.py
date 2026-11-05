@@ -1,7 +1,7 @@
 """业务服务层。
 
 服务实现按业务拆分为 ``app/service`` 下的独立模块，模块级单例
-（如 ``auth``、``chat``、``file``）由 ``run.py`` 注入 ``state``；
+（如 ``auth``、``chat``、``file``）由 ``run_app.py`` 注入 ``state``；
 本文件提供数据表的统一初始化入口。
 """
 

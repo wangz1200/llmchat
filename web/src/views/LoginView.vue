@@ -11,21 +11,15 @@ const router = useRouter()
 const route = useRoute()
 const toast = useToast()
 
-const form = reactive({ user: 'admin', password: 'admin', remember: true })
+const form = reactive({ user: '', password: '', remember: true })
 const loading = ref(false)
 const error = ref('')
 
 const features = [
   { icon: 'chat', title: '流式问答', desc: '基于知识库检索，逐字输出并标注引用来源' },
-  { icon: 'book', title: '知识管理', desc: '文档解析、片切分与向量化，全流程可追踪' },
+  { icon: 'book', title: '知识管理', desc: '文档解析、切片与同步，全流程可追踪' },
   { icon: 'tasks', title: '任务中心', desc: '解析、同步与报告任务的进度和日志' },
 ]
-
-function fillDemo() {
-  form.user = 'admin'
-  form.password = 'admin'
-  error.value = ''
-}
 
 async function submit() {
   error.value = ''
@@ -55,9 +49,9 @@ async function submit() {
   <div class="login-page">
     <section class="login-brand">
       <div class="brand-top">
-        <span class="brand-mark">海</span>
+        <span class="brand-mark">成</span>
         <div>
-          <div class="brand-name">海外报告助手</div>
+          <div class="brand-name">成果报告AI助手</div>
           <div class="brand-sub">智能问答与报告生成平台</div>
         </div>
       </div>
@@ -81,7 +75,7 @@ async function submit() {
       </div>
 
       <div class="brand-foot">
-        <span>© 2026 海外报告助手</span>
+        <span>© 2026 成果报告AI助手</span>
         <span class="mono">版本 0.1.0</span>
       </div>
     </section>
@@ -139,11 +133,6 @@ async function submit() {
           </button>
         </form>
 
-        <div class="login-hint">
-          <AppIcon name="info" :size="15" />
-          <span>默认账号：admin / admin（凭据来自后端用户表）。</span>
-          <button class="link-btn" type="button" @click="fillDemo">填入默认账号</button>
-        </div>
       </div>
 
       <p class="login-foot">登录即表示同意《平台使用规范》与《数据安全管理制度》</p>
@@ -370,24 +359,6 @@ async function submit() {
 
 .login-form .btn {
   margin-top: 4px;
-}
-
-.login-hint {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 22px;
-  padding: 10px 12px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 10px;
-  color: var(--ink-400);
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.login-hint .link-btn {
-  margin-left: auto;
-  white-space: nowrap;
 }
 
 .login-foot {

@@ -1,15 +1,3 @@
-"""生产知识库问答 KbGraph。
-
-结构：
-- 状态用 KbState（TypedDict），流程用 LangGraph StateGraph 表达；
-- 提示词作为类属性，节点方法通过 partial 注入参数；
-- 资料用 <files>/<file>/<chunk> XML 传递，文件内按 chunk_id 排序；
-- 引用资料由模型在回答末尾输出，文件名从资料属性中原样复制。
-
-主图：analyze →（chat → answer | knowledge → wiki → search → review → answer）。
-
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -50,7 +38,7 @@ class KbState(TypedDict, total=False):
     references: list[dict[str, Any]]
 
 
-class KbGraph:
+class KbAgent:
 
     NODE_LABELS = {
         "analyze": "分析问题意图",
@@ -138,8 +126,11 @@ class KbGraph:
             wiki_page_size: int = 0,
             filter_chunk: bool = False,
             recursion_limit: int = 32,
+            question: str = "",
+            files: str | list[str | int] | None = None,
     ):
         self.state = state
+        self.question = str(question or "").strip()
         self.query_file_from_dao = QueryFileFromDao(
             state=self.state,
         )
@@ -162,7 +153,7 @@ class KbGraph:
         self.wiki_page_size = wiki_page_size
         self.filter_chunk = filter_chunk
         self.recursion_limit = recursion_limit
-        self.files = []
+        self.files = list(files) if isinstance(files, list) else files or []
         self.history = []
 
     def _check(self):
@@ -760,14 +751,11 @@ class KbGraph:
     def _intent_route(self, state: KbState) -> str:
         return state["intent"]
 
-    async def stream(
-            self,
-            query: str = "",
-    ):
+    async def stream(self):
         graph = self._build()
         async for mode, event in graph.astream(
                 {
-                    "question": query,
+                    "question": self.question,
                     "history": self.history,
                     "wiki_page": 1,
                     "chunks": {},
@@ -794,11 +782,8 @@ class KbGraph:
                 "values": values or {},
             }
 
-    async def chat(
-            self,
-            content: str,
-    ):
-        content = str(content or "").strip()
+    async def chat(self):
+        content = self.question
         if not content:
             raise ValueError("内容不能为空")
         self.store.add_chat_session_to_dao(
@@ -834,9 +819,7 @@ class KbGraph:
             status="running",
         )
         try:
-            async for event in self.stream(
-                    query=content,
-            ):
+            async for event in self.stream():
                 if event.get("type") == "content":
                     text = event["content"]
                     is_thinking = bool(event.get("thinking"))

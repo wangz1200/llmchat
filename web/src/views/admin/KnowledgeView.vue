@@ -14,7 +14,6 @@ import { useToast } from '@/composables/useToast'
 import {
   files,
   PARSE_STATUS,
-  VECTOR_STATUS,
 } from '@/mock/db'
 import {
   deleteFile as deleteFileApi,
@@ -24,7 +23,7 @@ import {
   uploadFile as uploadFileApi,
 } from '@/api/file'
 import { createTask } from '@/api/task'
-import { formatBytes, formatDateTime } from '@/utils/format'
+import { formatDateTime } from '@/utils/format'
 
 const toast = useToast()
 
@@ -36,23 +35,20 @@ function mapFile(row) {
     : name
   const chunks = Number(row.chunk_count || 0)
   const time = Number(row.datetime || 0) * 1000
-  const extra = row.file_extra && typeof row.file_extra === 'object' ? row.file_extra : {}
   return {
     id: Number(row.file_id),
     name,
     base,
     ext,
     type: String(row.file_type || 'kb'),
-    size: Number(extra.size || 0),
     chunks,
     parseStatus: chunks > 0 ? 'parsed' : 'pending',
-    vectorStatus: chunks > 0 ? 'synced' : 'pending',
     owner: String(row.user_name || ''),
     md5: String(row.file_md5 || ''),
     createdAt: time,
     updatedAt: time,
     remark: String(row.file_remark || ''),
-    wiki: '',
+    wiki: String(row.file_wiki || ''),
   }
 }
 
@@ -94,16 +90,12 @@ const stats = computed(() => {
   const rows = statsRows.value
   const parsed = rows.filter((item) => item.parseStatus === 'parsed').length
   const chunks = rows.reduce((sum, item) => sum + (Number(item.chunks) || 0), 0)
-  const size = rows.reduce((sum, item) => sum + (Number(item.size) || 0), 0)
-  const synced = rows.filter((item) => item.vectorStatus === 'synced').length
   const totalCount = total.value || rows.length
   return {
     total: totalCount,
     parsed,
     chunks,
-    size,
     pending: Math.max(0, totalCount - parsed),
-    synced,
   }
 })
 
@@ -240,10 +232,11 @@ const uploadInput = ref(null)
 const dragOver = ref(false)
 const uploading = ref(false)
 const selectedFile = ref(null)
-const upload = reactive({ name: '', ext: '', size: 0, type: 'kb', remark: '', progress: 0 })
+const upload = reactive({ name: '', ext: '', type: 'kb', remark: '', progress: 0 })
+const acceptedExtensions = ['pdf', 'docx', 'xlsx', 'pptx', 'md', 'markdown', 'txt', 'jpg', 'jpeg', 'png']
 
 function openUpload() {
-  Object.assign(upload, { name: '', ext: '', size: 0, type: 'kb', remark: '', progress: 0 })
+  Object.assign(upload, { name: '', ext: '', type: 'kb', remark: '', progress: 0 })
   selectedFile.value = null
   dragOver.value = false
   uploadOpen.value = true
@@ -252,14 +245,18 @@ function openUpload() {
 function pickFile(files_) {
   const file = files_?.[0]
   if (!file) return
+  const ext = (file.name.split('.').pop() || '').toLowerCase()
+  if (!acceptedExtensions.includes(ext)) {
+    toast.error(ext === 'csv' ? '暂不支持 CSV 文件' : '不支持该文件格式，请选择下方列出的格式')
+    return
+  }
   if (file.size > 50 * 1024 * 1024) {
     toast.error('单个文件不能超过 50 MB')
     return
   }
   selectedFile.value = file
   upload.name = file.name
-  upload.size = file.size
-  upload.ext = (file.name.split('.').pop() || '').toLowerCase()
+  upload.ext = ext
   dragOver.value = false
 }
 
@@ -281,7 +278,7 @@ async function doUpload() {
   try {
     const baseName = upload.name
       .trim()
-      .replace(/\.(pdf|docx?|xlsx?|pptx?|md|txt|csv|html?)$/i, '')
+      .replace(/\.(pdf|docx|xlsx|pptx|md|markdown|txt|jpe?g|png)$/i, '')
     await uploadFileApi({
       file: selectedFile.value,
       name: baseName,
@@ -290,7 +287,7 @@ async function doUpload() {
     })
     clearInterval(timer)
     upload.progress = 100
-    toast.success('文档上传成功，可点击“同步”解析并向量化')
+    toast.success('文档上传成功，可点击“同步”处理文档')
     uploadOpen.value = false
     await Promise.all([loadFiles(), loadStats()])
   } catch (error) {
@@ -312,7 +309,7 @@ async function refresh() {
     <div class="page-head">
       <div>
         <h1 class="page-title">知识管理</h1>
-        <p class="page-desc">上传业务文档，完成解析与向量化后即可被问答检索。字段与后端 file / file_chunk 表对齐。</p>
+        <p class="page-desc">上传业务文档，同步完成后即可用于知识问答。</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-ghost" type="button" @click="refresh">
@@ -337,7 +334,6 @@ async function refresh() {
         tone="blue"
       />
       <StatCard label="知识片段" :value="stats.chunks.toLocaleString()" unit="个" hint="用于知识召回" icon="database" tone="violet" />
-      <StatCard label="存储占用" :value="formatBytes(stats.size)" :hint="`已向量化 ${stats.synced} 份`" icon="folder" tone="amber" />
     </div>
 
     <div class="card knowledge-card">
@@ -419,7 +415,7 @@ async function refresh() {
     <BaseModal
       v-model:open="uploadOpen"
       title="上传文档"
-      subtitle="支持 PDF、Word、Excel、Markdown、TXT，单个文件不超过 50 MB。"
+      subtitle="支持 PDF、DOCX、XLSX、PPTX、Markdown、TXT 和图片，单个文件不超过 50 MB。"
       width="560px"
     >
       <div class="form-stack">
@@ -432,12 +428,12 @@ async function refresh() {
           @drop.prevent="onDrop"
           @click="uploadInput?.click()"
         >
-          <input ref="uploadInput" class="sr-only" type="file" @change="pickFile($event.target.files)" />
+          <input ref="uploadInput" class="sr-only" type="file" :accept="acceptedExtensions.map(ext => `.${ext}`).join(',')" @change="pickFile($event.target.files)" />
           <template v-if="upload.name">
             <span class="file-mark" :class="upload.ext">{{ upload.ext }}</span>
             <div class="dropzone-text">
               <strong>{{ upload.name }}</strong>
-              <span>{{ upload.size ? formatBytes(upload.size) : '已选择文件' }} · 点击可重新选择</span>
+              <span>已选择文件 · 点击可重新选择</span>
             </div>
             <AppIcon name="checkCircle" :size="18" class="dropzone-check" />
           </template>
@@ -447,7 +443,7 @@ async function refresh() {
             </span>
             <div class="dropzone-hint">
               <strong>拖拽文件到此处，或点击选择</strong>
-              <span class="muted">支持 PDF / DOCX / XLSX / MD / TXT / CSV</span>
+              <span class="muted">支持 PDF / DOCX / XLSX / PPTX / MD / TXT / JPG / PNG</span>
             </div>
           </template>
         </div>
@@ -488,7 +484,7 @@ async function refresh() {
     </BaseModal>
 
     <!-- 详情 -->
-    <BaseDrawer v-model:open="detailOpen" :title="current?.name || ''" :subtitle="current ? `#${current.id} · ${formatBytes(current.size)} · ${current.owner}` : ''" width="580px">
+    <BaseDrawer v-model:open="detailOpen" :title="current?.name || ''" :subtitle="current ? `#${current.id} · ${current.owner}` : ''" width="580px">
       <template v-if="current">
         <div class="detail-section">
           <div class="detail-heading">基础信息</div>
@@ -501,8 +497,6 @@ async function refresh() {
             <dd>{{ current.ext.toUpperCase() }} · {{ current.type === 'kb' ? '知识库' : '对话附件' }}</dd>
             <dt>解析状态</dt>
             <dd><StatusBadge :tone="PARSE_STATUS[current.parseStatus].tone">{{ PARSE_STATUS[current.parseStatus].label }}</StatusBadge></dd>
-            <dt>向量状态</dt>
-            <dd><StatusBadge :tone="VECTOR_STATUS[current.vectorStatus].tone">{{ VECTOR_STATUS[current.vectorStatus].label }}</StatusBadge></dd>
             <dt>片段数量</dt>
             <dd>{{ current.chunks || 0 }} 个</dd>
             <dt>上传时间</dt>

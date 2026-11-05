@@ -10,7 +10,6 @@ from app.state import State
 from .base import (
     FileStore,
 )
-from .helper import ParseFile, SyncFile
 
 
 class FileService:
@@ -47,8 +46,6 @@ class FileService:
     ):
         self.state: State | None = None
         self.store: FileStore | None = None
-        self.parse_file: ParseFile | None = None
-        self.sync_file: SyncFile | None = None
         if state is not None:
             self.init(
                 state=state,
@@ -60,12 +57,6 @@ class FileService:
     ) -> None:
         self.state = state
         self.store = FileStore(
-            state=self.state,
-        )
-        self.parse_file = ParseFile(
-            state=self.state,
-        )
-        self.sync_file = SyncFile(
             state=self.state,
         )
 

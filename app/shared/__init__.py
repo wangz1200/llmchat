@@ -1,7 +1,6 @@
 from . import db as db
 from . import model as model
 from . import file as file
-from . import mcp as mcp
 from . import skill as skill
 from .sid import sid as sid
 from .auth import auth as auth

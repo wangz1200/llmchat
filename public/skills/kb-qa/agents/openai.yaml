@@ -4,10 +4,3 @@ interface:
   default_prompt: "使用 $kb-qa 基于授权知识库和数据库回答问题。"
 policy:
   allow_implicit_invocation: true
-dependencies:
-  tools:
-    - type: mcp
-      value: project-mcp
-      transport: streamable_http
-      url: http://127.0.0.1:21001/mcp
-      forward_auth: true

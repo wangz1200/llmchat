@@ -126,7 +126,7 @@ def update_user_req(
             data["name"] = req.name
         if req.password:
             data["password"] = req.password
-        if req.remark:
+        if "remark" in req.model_fields_set:
             data["remark"] = req.remark
 
         user_service.store.update_user_to_dao(data=data)

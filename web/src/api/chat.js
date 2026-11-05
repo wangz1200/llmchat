@@ -175,10 +175,20 @@ export async function* streamChat({
   signal,
 } = {}) {
   const controller = new AbortController()
-  const timer = setInterval(() => {
-    if (signal?.cancelled) controller.abort()
-  }, 100)
+  const abort = () => controller.abort()
+  let timer
+  if (signal?.addEventListener) {
+    if (signal.aborted) abort()
+    signal.addEventListener('abort', abort, { once: true })
+  } else if (signal) {
+    if (signal.cancelled) abort()
+    timer = setInterval(() => {
+      if (signal.cancelled) abort()
+    }, 100)
+  }
+  let reader
   let thinkingOpen = false
+  let finished = false
 
   try {
     const token = getToken()
@@ -220,21 +230,29 @@ export async function* streamChat({
       throw new Error('当前浏览器不支持流式响应')
     }
 
-    const reader = response.body.getReader()
+    reader = response.body.getReader()
     const decoder = new TextDecoder('utf-8')
     let buffer = ''
 
     const handle = (payload) => {
       const events = []
-      if (!payload || payload === '[DONE]') return events
+      if (!payload) return events
+      if (payload === '[DONE]') {
+        finished = true
+        return events
+      }
       let item
       try {
         item = JSON.parse(payload)
       } catch {
-        return events
+        throw new Error('流式响应格式错误，请重试')
       }
       const role = String(item.role || '')
+      if (role === 'error' || item.status === 'error') {
+        throw new Error(item.content || item.message || '生成失败，请重试')
+      }
       if (role === 'assistant') {
+        if (item.status === 'finished') finished = true
         const text = String(item.content || '')
         if (text) {
           if (item.thinking) {
@@ -265,9 +283,20 @@ export async function* streamChat({
       return events
     }
 
-    while (true) {
+    const parseBlock = (block) => handle(block.split(/\r?\n/)
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).replace(/^ /, ''))
+      .join('\n').trim())
+
+    while (!finished) {
       const { value, done } = await reader.read()
-      if (done) break
+      if (done) {
+        buffer += decoder.decode()
+        if (buffer.trim()) {
+          for (const event of parseBlock(buffer)) yield event
+        }
+        break
+      }
       buffer += decoder.decode(value, { stream: true })
       let index = buffer.search(/\r?\n\r?\n/)
       while (index >= 0) {
@@ -275,17 +304,27 @@ export async function* streamChat({
         const rest = buffer.slice(index)
         const separator = rest.match(/^\r?\n\r?\n/)[0]
         buffer = buffer.slice(index + separator.length)
-        for (const line of block.split(/\r?\n/)) {
-          if (!line.startsWith('data:')) continue
-          for (const event of handle(line.slice(5).trim())) yield event
-        }
+        for (const event of parseBlock(block)) yield event
+        if (finished) break
         index = buffer.search(/\r?\n\r?\n/)
       }
     }
 
+    if (controller.signal.aborted) throw new DOMException('请求已取消', 'AbortError')
+    if (!finished) throw new Error('回答未完整返回，连接已结束，请重试')
     if (thinkingOpen) yield { type: 'thinking-end' }
     yield { type: 'done' }
   } finally {
     clearInterval(timer)
+    signal?.removeEventListener?.('abort', abort)
+    controller.abort()
+    if (reader) {
+      try {
+        await reader.cancel()
+      } catch {
+        /* 请求终止或连接已关闭 */
+      }
+      reader.releaseLock()
+    }
   }
 }

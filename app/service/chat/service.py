@@ -3,17 +3,19 @@ from __future__ import annotations
 import json
 import sys
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.state import State
 from .base import ChatStore
-from .helper import KbGraph
+
+if TYPE_CHECKING:
+    from app.agent.qa.kb import KbAgent
 
 
 class ChatService:
-    """对话入口：知识库问答走 KbGraph，普通聊天直连模型。"""
+    """对话入口：知识库问答走 KbAgent，普通聊天直连模型。"""
 
     def __init__(
             self,
@@ -21,7 +23,7 @@ class ChatService:
     ):
         self.state: State | None = None
         self.store: ChatStore | None = None
-        self.kb_chat: KbGraph | None = None
+        self.kb_chat: KbAgent | None = None
         if state is not None:
             self.init(
                 state=state,
@@ -219,8 +221,10 @@ class ChatService:
         if not content:
             raise ValueError("内容不能为空")
         if kb:
-            self.kb_chat = KbGraph(
+            from app.agent.qa.kb import KbAgent
+            self.kb_chat = KbAgent(
                 state=self.state,
+                question=content,
                 vector="kb",
                 session_id=session_id,
                 user_id=user_id,
@@ -231,9 +235,7 @@ class ChatService:
                 filter_chunk=filter_chunk,
                 recursion_limit=recursion_limit,
             )
-            async for message in self.kb_chat.chat(
-                    content=content,
-            ):
+            async for message in self.kb_chat.chat():
                 yield message
             return
         async for message in self._chat_plain(

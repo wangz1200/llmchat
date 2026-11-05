@@ -167,25 +167,6 @@ class Redis:
 
 
 @dataclass
-class MCP:
-
-    host: str = "127.0.0.1"
-    port: int | str | None = None
-    user: str = ""
-    password: str = ""
-    workers: int = 1
-
-    def create(self):
-        inst = shared.mcp.MCP(
-            host=self.host,
-            port=self.port,
-            user=self.user,
-            password=self.password
-        )
-        return inst
-
-
-@dataclass
 class Embedder:
 
     type: str
@@ -270,7 +251,6 @@ class Config:
     vector: Vector
     graph: Graph
     redis: Redis
-    mcp: MCP
     embedder: Embedder
     reranker: Reranker
     lm: dict[str, LM] = field(default_factory=dict)
@@ -356,13 +336,6 @@ class Config:
             password=data["redis"]["password"],
             name=data["redis"]["name"],
         )
-        mcp = MCP(
-            host=data["mcp"]["host"],
-            port=data["mcp"]["port"],
-            user=data["mcp"].get("user", ""),
-            password=data["mcp"].get("password", ""),
-            workers=data["mcp"].get("workers", 1),
-        )
         embedder = Embedder(
             type=data["embedder"]["type"],
             url=data["embedder"]["url"],
@@ -400,7 +373,6 @@ class Config:
             vector=vector,
             graph=graph,
             redis=redis,
-            mcp=mcp,
             embedder=embedder,
             reranker=reranker,
             lm=lm_dict

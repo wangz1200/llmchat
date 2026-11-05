@@ -31,7 +31,7 @@ class DbState(TypedDict, total=False):
     answer: str
 
 
-class DbGraph:
+class DbAgent:
 
     DRIVER = {
         "mysql": "mysql+pymysql",
@@ -67,33 +67,16 @@ class DbGraph:
             session_id: str | int = 0,
             user_id: str | int = 0,
             recursion_limit: int = 64,
+            question: str = "",
+            source: dict[str, Any] | None = None,
     ):
         self.state = state
+        self.question = str(question or "").strip()
         self.db = db
         self.model = model
         self.thinking = thinking
         self.temperature = temperature
-        self.source = None
-        self.session_id = session_id
-        self.user_id = user_id
-        self.recursion_limit = recursion_limit
-        self.engine: sa.Engine | None = None
-        self.store = ChatStore(state=self.state) if self.state else None
-        self.history: list[dict[str, str]] = []
-
-    def _check(self):
-        if self.engine:
-            return
-        # res = httpx.get(
-        #     url=self.url,
-        #     params={
-        #         "db": self.db
-        #     }
-        # )
-        # if res.status_code != 200:
-        #     raise Exception("获取数据源失败")
-        # self.source = res.json()
-        self.source = {
+        self.source = dict(source) if source is not None else {
             "driver": "postgresql",
             "host": "192.168.255.14",
             "port": 5432,
@@ -102,6 +85,35 @@ class DbGraph:
             "name": "gx",
             "schema": "public", 
         }
+        self.session_id = session_id
+        self.user_id = user_id
+        self.recursion_limit = recursion_limit
+        self.engine: sa.Engine | None = None
+        self.store = ChatStore(state=self.state) if self.state else None
+        self.history: list[dict[str, str]] = []
+
+    def _model(
+            self,
+            model: str,
+            thinking: bool = False,
+            temperature: float = 0.6,
+    ):
+        llm = self.state.lm[model]
+        config = (
+            self.state.config.lm[model] 
+            if self.state.config 
+            else None
+        )
+        family = str(getattr(config, "family")).strip().lower()
+        model = getattr(llm, f"to_{family}")(
+            thinking=thinking,
+            temperature=temperature,
+        )
+        return model
+
+    def _check(self):
+        if self.engine:
+            return
         driver = self.DRIVER.get(
             self.source.get("driver", None),
             None,
@@ -145,8 +157,8 @@ class DbGraph:
             return None
         return str(self.source.get("schema") or "public")
 
-    @staticmethod
     def _message(
+            self,
             data: dict[str, Any],
             **extra: Any,
     ) -> str:
@@ -194,25 +206,6 @@ class DbGraph:
                 }
             )
         return messages
-
-    def _model(
-            self,
-            model: str,
-            thinking: bool = False,
-            temperature: float = 0.6,
-    ):
-        llm = self.state.lm[model]
-        config = (
-            self.state.config.lm[model] 
-            if self.state.config 
-            else None
-        )
-        family = str(getattr(config, "family")).strip().lower()
-        model = getattr(llm, f"to_{family}")(
-            thinking=thinking,
-            temperature=temperature,
-        )
-        return model
 
     def _table(
             self,
@@ -742,14 +735,11 @@ class DbGraph:
         graph.add_edge("answer", END)
         return graph.compile()
 
-    async def stream(
-            self,
-            query: str = "",
-    ):
+    async def stream(self):
         graph = self._build()
         async for mode, event in graph.astream(
                 {
-                    "question": query,
+                    "question": self.question,
                     "selected": [],
                     "result": [],
                     "step": 0,
@@ -777,11 +767,8 @@ class DbGraph:
                 "values": values or {},
             }
 
-    async def chat(
-            self,
-            content: str,
-    ):
-        content = str(content or "").strip()
+    async def chat(self):
+        content = self.question
         if not content:
             raise ValueError("内容不能为空")
         order = int(time.time() * 1000)
@@ -818,7 +805,7 @@ class DbGraph:
             status="running",
         )
         try:
-            async for event in self.stream(query=content):
+            async for event in self.stream():
                 if event.get("type") == "content":
                     text = event["content"]
                     is_thinking = bool(event.get("thinking"))

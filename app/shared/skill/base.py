@@ -26,7 +26,6 @@ class Skill:
     keywords: list[str]
     folder: Path
     prompt: str
-    mcp: dict[str, dict[str, Any]] = field(default_factory=dict)
     frontmatter: dict[str, Any] = field(default_factory=dict)
     agents: dict[str, Any] = field(default_factory=dict)
     interface: dict[str, Any] = field(default_factory=dict)
@@ -97,63 +96,6 @@ class Skill:
             raise TypeError(f"{field_name} 必须是对象")
         return value
 
-    @classmethod
-    def _mcp_connections(
-            cls,
-            agents: dict[str, Any],
-            path: Path,
-    ) -> dict[str, dict[str, Any]]:
-        dependencies = cls._mapping(
-            agents.get("dependencies"),
-            f"{path}: dependencies",
-        )
-        tools = dependencies.get("tools") or []
-        if not isinstance(tools, list):
-            raise TypeError(f"{path}: dependencies.tools 必须是列表")
-
-        connections: dict[str, dict[str, Any]] = {}
-        for index, dependency in enumerate(tools):
-            if not isinstance(dependency, dict):
-                raise TypeError(
-                    f"{path}: dependencies.tools[{index}] 必须是对象"
-                )
-            if dependency.get("type") != "mcp":
-                continue
-            name = str(dependency.get("value") or "").strip()
-            if not name:
-                raise ValueError(
-                    f"{path}: dependencies.tools[{index}].value 不能为空"
-                )
-
-            connection = {
-                key: dependency[key]
-                for key in (
-                    "transport",
-                    "url",
-                    "command",
-                    "args",
-                    "env",
-                    "headers",
-                    "forward_auth",
-                )
-                if dependency.get(key) is not None
-            }
-            if "transport" in connection:
-                connection["transport"] = str(
-                    connection["transport"]
-                ).replace("-", "_")
-            elif connection.get("url"):
-                connection["transport"] = "streamable_http"
-            elif connection.get("command"):
-                connection["transport"] = "stdio"
-
-            # 只声明名称时由宿主环境注入，本地不创建连接。
-            if not connection:
-                continue
-            if name in connections:
-                raise ValueError(f"{path}: MCP 依赖名称重复: {name}")
-            connections[name] = connection
-        return connections
 
     @classmethod
     def load(
@@ -210,7 +152,6 @@ class Skill:
             f"{agents_path}: policy",
         )
 
-        mcp = cls._mcp_connections(agents, agents_path)
         keywords = cls._string_list(
             metadata.get("keywords"),
             f"{skill_path}: metadata.keywords",
@@ -227,7 +168,6 @@ class Skill:
             keywords=keywords,
             folder=folder,
             prompt=prompt,
-            mcp=mcp,
             frontmatter=frontmatter,
             agents=agents,
             interface=interface,
@@ -301,20 +241,6 @@ class Skill:
             return True
         return any(fnmatchcase(name, pattern) for pattern in self.allowed_tools)
 
-    def mcp_connections(
-            self,
-            authorization: str = "",
-    ) -> dict[str, dict[str, Any]]:
-        connections = {}
-        for name, source in self.mcp.items():
-            connection = dict(source)
-            forward_auth = connection.pop("forward_auth", False)
-            if forward_auth and authorization:
-                headers = dict(connection.get("headers") or {})
-                headers["Authorization"] = authorization
-                connection["headers"] = headers
-            connections[name] = connection
-        return connections
 
     def _resource_dir(self, kind: str) -> Path:
         if kind not in self.RESOURCE_DIRS:

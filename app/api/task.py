@@ -315,12 +315,12 @@ def run_task_req(
 ) -> Result:
     res = Result()
     try:
-        result = task_service.run(
+        result = task_service.reset_task(
             task_id=req.task_id,
-            authorization=_request_token(r),
+            token=_request_token(r),
         )
         res.data = result
-        res.msg = "任务执行成功"
+        res.msg = "任务已加入执行队列"
     except Exception as ex:
         res.code = -1
         res.msg = str(ex)

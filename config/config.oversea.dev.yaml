@@ -54,15 +54,6 @@ redis:
   password: gxAI!@3456
   name: oversea
 
-mcp:
-  transport: http
-  host: 127.0.0.1
-  port: 21001
-  user:
-  password:
-  workers: 2
-
-
 embedder:
   type: remote
   url: http://10.133.95.149:21000/v1/embeddings

@@ -6,7 +6,6 @@ import re
 import shutil
 from statistics import median
 from tempfile import TemporaryDirectory
-from urllib.parse import urljoin
 from uuid import uuid4
 import zipfile
 
@@ -33,6 +32,291 @@ from app import shared
 IMAGE_FILE = (
     ".jpg", ".jpeg", ".png",
 )
+
+
+def _pdf_style_number(
+        node: bs4.Tag, 
+        name: str,
+) -> float:
+    match = re.search(
+        rf"(?:^|;)\s*{name}\s*:\s*(-?[\d.]+)pt",
+        str(node.get("style") or ""),
+    )
+    return float(match.group(1)) if match else 0
+
+
+def _pdf_paragraph_start(
+        text: str,
+) -> bool:
+    return bool(re.match(
+        r"^(?:\d+(?:\.\d+)*(?:[、.)．]\s*|\s+)|"
+        r"第[\d一二三四五六七八九十百]+[章节条]|"
+        r"[一二三四五六七八九十百]+[、．]|"
+        r"[（(][\d一二三四五六七八九十百]+[）)]|[•●])",
+        text,
+    ))
+
+
+def _pdf_join_lines(
+        previous: str, 
+        current: str,
+) -> str:
+    # 中文的视觉换行不应在词中插入空格；英文换行保留词间空格。
+    separator = "" if re.search(
+        r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]",
+        previous[-1:] + current[:1],
+    ) else " "
+    return previous.rstrip() + separator + current.lstrip()
+
+
+def _pdf_markdown_paragraphs(
+        pages: list[bs4.Tag],
+        converter: MarkdownConverter,
+) -> list[str]:
+    """恢复页内段落，只拼接分页处疑似属于同一自然段的正文。"""
+    paragraphs = []
+    previous = None
+    previous_height = 0
+    previous_page = -1
+    for page_index, page in enumerate(pages):
+        ratio = re.search(
+            r"aspect-ratio:[\d.]+\s*/\s*([\d.]+)",
+            str(page.get("style") or ""),
+        )
+        height = float(ratio.group(1)) if ratio else 0
+        items = []
+        for node in page.select(
+                ".pdf-semantic-text, .pdf-semantic-table, .pdf-semantic-image"
+        ):
+            rect = fitz.Rect(
+                _pdf_style_number(node, "left"),
+                _pdf_style_number(node, "top"),
+                _pdf_style_number(node, "left") + _pdf_style_number(node, "width"),
+                _pdf_style_number(node, "top") + _pdf_style_number(node, "height"),
+            )
+            is_text = "pdf-semantic-text" in node.get("class", [])
+            text = node.get_text().strip() if is_text else ""
+            if is_text and (
+                    not text
+                    or (rect.y0 >= height * 0.88 and re.fullmatch(
+                        r"[\s—–-]*\d+[\s—–-]*", text
+                    ))
+            ):
+                continue
+            items.append((node, rect, text, _pdf_style_number(node, "font-size")))
+        items.sort(key=lambda item: (item[1].y0, item[1].x0))
+        lines = [item for item in items if item[2]]
+        left = min((item[1].x0 for item in lines), default=0)
+        right = max((item[1].x1 for item in lines), default=0)
+        steps = [
+            b[1].y0 - a[1].y0
+            for a, b in zip(lines, lines[1:])
+            if 0 < b[1].y0 - a[1].y0 < max(a[3], b[3]) * 3
+        ]
+        line_step = median(steps) if steps else 0
+        for node, rect, text, size in items:
+            if not text:
+                md = converter.convert_soup(soup=node).strip()
+                if md:
+                    paragraphs.append(md)
+                previous = None
+                continue
+            merge = False
+            if previous is not None and not _pdf_paragraph_start(text):
+                previous_rect, previous_size, previous_text = previous
+                same_size = abs(size - previous_size) <= max(size, previous_size) * 0.2
+                if previous_page == page_index:
+                    merge = (
+                        same_size
+                        and rect.y0 > previous_rect.y0
+                        and rect.y0 - previous_rect.y0 <= line_step * 1.4
+                        and previous_rect.x1 >= right - size * 1.5
+                        and rect.x0 < left + size * 0.8
+                    )
+                elif previous_page == page_index - 1:
+                    merge = (
+                        same_size
+                        and previous_rect.y1 >= previous_height * 0.72
+                        and rect.y0 <= height * 0.3
+                        and rect.x0 < left + size * 0.8
+                        and not re.search(r"[。！？；：.!?;:][”’\"')）]*$", previous_text)
+                    )
+            if merge:
+                paragraphs[-1] = _pdf_join_lines(paragraphs[-1], text)
+            else:
+                paragraphs.append(text)
+            previous = rect, size, text
+            previous_page = page_index
+            previous_height = height
+    return paragraphs
+
+
+def _pdf_rect_style(
+        rect: fitz.Rect,
+) -> str:
+    return (
+        f"left:{rect.x0:g}pt;top:{rect.y0:g}pt;"
+        f"width:{rect.width:g}pt;height:{rect.height:g}pt"
+    )
+
+
+def _pdf_text_html(
+        page: fitz.Page,
+        table_rects: list[fitz.Rect],
+) -> str:
+    result = []
+    blocks = page.get_text("dict", sort=True).get("blocks", [])
+    for block in blocks:
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            spans = line.get("spans", [])
+            text = "".join(str(span.get("text") or "") for span in spans)
+            if not text:
+                continue
+            rect = fitz.Rect(line.get("bbox", (0, 0, 0, 0)))
+            if any(rect.intersects(table_rect) for table_rect in table_rects):
+                continue
+            size = max(float(spans[0].get("size") or 1), 1)
+            family = html_lib.escape(str(spans[0].get("font") or "Arial"))
+            result.append(
+                f'<span class="pdf-semantic-text" style="{_pdf_rect_style(rect)};'
+                f'font-size:{size:g}pt;font-family:{family}">'
+                f"{html_lib.escape(text)}</span>"
+            )
+    return "".join(result)
+
+
+def _pdf_table_html(
+        page: fitz.Page,
+) -> tuple[str, list[fitz.Rect]]:
+    result = []
+    rects = []
+    for table_index, table in enumerate(page.find_tables().tables, 1):
+        table_rect = fitz.Rect(table.bbox)
+        rects.append(table_rect)
+        extracted = table.extract()
+        body = []
+        for row_index, row in enumerate(table.rows):
+            row_rect = fitz.Rect(row.bbox)
+            cells = []
+            for column_index, cell in enumerate(row.cells):
+                if cell is None:
+                    continue
+                cell_rect = fitz.Rect(cell)
+                value = extracted[row_index][column_index]
+                cells.append(
+                    f'<td style="left:{cell_rect.x0 - table_rect.x0:g}pt;top:0pt;'
+                    f'width:{cell_rect.width:g}pt;height:{row_rect.height:g}pt">'
+                    f"{html_lib.escape(str(value or ''))}</td>"
+                )
+            body.append(
+                f'<tr style="left:0;top:{row_rect.y0 - table_rect.y0:g}pt;'
+                f'width:{table_rect.width:g}pt;height:{row_rect.height:g}pt">'
+                f"{''.join(cells)}</tr>"
+            )
+        result.append(
+            f'<table class="pdf-semantic-table" data-table="{table_index}" '
+            f'style="{_pdf_rect_style(table_rect)}"><tbody>{"".join(body)}</tbody></table>'
+        )
+    return "".join(result), rects
+
+
+def _pdf_image_html(
+        page_index: int,
+        page: fitz.Page,
+        media_dir: Path,
+) -> str:
+    result = []
+    for image_index, info in enumerate(page.get_image_info(xrefs=True), 1):
+        xref = int(info.get("xref") or 0)
+        if not xref:
+            continue
+        image = page.parent.extract_image(xref)
+        suffix = str(image.get("ext") or "png")
+        name = f"page-{page_index + 1}-image-{image_index}.{suffix}"
+        path = media_dir / name
+        path.write_bytes(image["image"])
+        rects = page.get_image_rects(xref) or [fitz.Rect(info["bbox"])]
+        for rect in rects:
+            result.append(
+                f'<img class="pdf-semantic-image" data-image="{image_index}" '
+                f'src="{html_lib.escape(media_dir.name + "/" + name)}" alt="" '
+                f'style="{_pdf_rect_style(fitz.Rect(rect))}">'
+            )
+    return "".join(result)
+
+
+def _pdf_vector_image_html(
+        page_index: int,
+        page: fitz.Page,
+        media_dir: Path,
+        table_rects: list[fitz.Rect],
+) -> str:
+    candidates = []
+    for drawing in page.get_drawings():
+        rect = fitz.Rect(drawing["rect"])
+        if (
+                len(drawing.get("items", [])) > 2
+                and rect.width > 2
+                and rect.height > 2
+                and not any(rect.get_area() > table.get_area() * 0.5 for table in table_rects)
+        ):
+            candidates.append(rect)
+    if not candidates:
+        return ""
+    clip = fitz.Rect(
+        min(rect.x0 for rect in candidates),
+        min(rect.y0 for rect in candidates),
+        max(rect.x1 for rect in candidates),
+        max(rect.y1 for rect in candidates),
+    )
+    name = f"page-{page_index + 1}-vector-1.png"
+    path = media_dir / name
+    page.get_pixmap(matrix=fitz.Matrix(2, 2), clip=clip, alpha=True).save(path)
+    return (
+        f'<img class="pdf-semantic-image" data-image-kind="vector" '
+        f'src="{html_lib.escape(media_dir.name + "/" + name)}" alt="" '
+        f'style="{_pdf_rect_style(clip)}">'
+    )
+
+
+def _convert_pdf_to_semantic_html(
+        file_path: Path,
+        save_path: Path,
+) -> str:
+    media_dir = save_path.parent / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    with fitz.open(file_path) as document:
+        pages = []
+        print_styles = []
+        for index, page in enumerate(document):
+            tables, table_rects = _pdf_table_html(page)
+            semantic = (
+                '<div class="pdf-semantic" aria-label="PDF semantic content">'
+                f"{_pdf_text_html(page, table_rects)}"
+                f"{tables}"
+                f"{_pdf_image_html(index, page, media_dir)}"
+                f"{_pdf_vector_image_html(index, page, media_dir, table_rects)}"
+                "</div>"
+            )
+            width, height = page.rect.width, page.rect.height
+            pages.append(
+                f'<section class="pdf-page" data-page="{index + 1}" '
+                f'style="width:{width:g}pt;aspect-ratio:{width:g} / {height:g}">{semantic}</section>'
+            )
+            print_styles.append(
+                f"@page pdf-page-{index + 1} {{ size: {width:g}pt {height:g}pt; margin: 0; }}"
+            )
+        html = (
+            '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{html_lib.escape(file_path.stem)}</title>'
+            f"<style>{PDF_HTML_CSS}\n{''.join(print_styles)}</style>"
+            f'</head><body><main class="pdf-document">{"".join(pages)}</main></body></html>'
+        )
+    save_path.write_text(html, encoding="utf-8")
+    return html
 
 
 def normalize_markdown_tables(
@@ -112,42 +396,35 @@ def fill_html_with_vlm(
         max_tokens: int = 8 * 1024,
         **kwargs,
 ) -> str:
-    """
-    image_url="http://127.0.0.1:9000/file/{file_id}/media/"
-    """
     soup = bs4.BeautifulSoup(
         markup=html,
         features="lxml",
     )
     for b in soup.find_all("blockquote"):
         b.unwrap()
-    if image_base_url and not image_base_url.endswith("/"):
-        image_base_url += "/"
+    base_url = image_base_url.rstrip("/")
     for img in soup.find_all("img"):
         if not (src := img.get("src", None)):
             continue
         source_path = Path(src)
         source_name = Path(str(src).replace("\\", "/")).name
         if not vlm:
-            img["src"] = urljoin(
-                image_base_url,
-                source_name,
-            ) if image_base_url else source_name
+            img["src"] = (
+                f"{base_url}/{source_name}" if base_url else source_name
+            )
             continue
         img["alt"] = ""
         try:
             image_path = convert_image_to_png(source_path)
         except Exception as ex:
-            img["src"] = urljoin(
-                image_base_url,
-                source_name,
-            ) if image_base_url else source_name
+            img["src"] = (
+                f"{base_url}/{source_name}" if base_url else source_name
+            )
             img["alt"] = f"解析失败：{str(ex)}"
             continue
-        img["src"] = urljoin(
-            image_base_url,
-            image_path.name,
-        ) if image_base_url else image_path.name
+        img["src"] = (
+            f"{base_url}/{image_path.name}" if base_url else image_path.name
+        )
         try:
             img["alt"] = vlm.extract(
                 file_path=image_path,
@@ -249,115 +526,6 @@ def convert_html_to_markdown_list(
         ).strip()
         list_.append(md)
     return list_
-
-
-def _pdf_style_number(node: bs4.Tag, name: str) -> float:
-    match = re.search(
-        rf"(?:^|;)\s*{name}\s*:\s*(-?[\d.]+)pt",
-        str(node.get("style") or ""),
-    )
-    return float(match.group(1)) if match else 0
-
-
-def _pdf_paragraph_start(text: str) -> bool:
-    return bool(re.match(
-        r"^(?:\d+(?:\.\d+)*(?:[、.)．]\s*|\s+)|"
-        r"第[\d一二三四五六七八九十百]+[章节条]|"
-        r"[一二三四五六七八九十百]+[、．]|"
-        r"[（(][\d一二三四五六七八九十百]+[）)]|[•●])",
-        text,
-    ))
-
-
-def _pdf_join_lines(previous: str, current: str) -> str:
-    # 中文的视觉换行不应在词中插入空格；英文换行保留词间空格。
-    separator = "" if re.search(
-        r"[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]",
-        previous[-1:] + current[:1],
-    ) else " "
-    return previous.rstrip() + separator + current.lstrip()
-
-
-def _pdf_markdown_paragraphs(
-        pages: list[bs4.Tag],
-        converter: MarkdownConverter,
-) -> list[str]:
-    """恢复页内段落，只拼接分页处疑似属于同一自然段的正文。"""
-    paragraphs = []
-    previous = None
-    previous_height = 0
-    previous_page = -1
-    for page_index, page in enumerate(pages):
-        ratio = re.search(
-            r"aspect-ratio:[\d.]+\s*/\s*([\d.]+)",
-            str(page.get("style") or ""),
-        )
-        height = float(ratio.group(1)) if ratio else 0
-        items = []
-        for node in page.select(
-                ".pdf-semantic-text, .pdf-semantic-table, .pdf-semantic-image"
-        ):
-            rect = fitz.Rect(
-                _pdf_style_number(node, "left"),
-                _pdf_style_number(node, "top"),
-                _pdf_style_number(node, "left") + _pdf_style_number(node, "width"),
-                _pdf_style_number(node, "top") + _pdf_style_number(node, "height"),
-            )
-            is_text = "pdf-semantic-text" in node.get("class", [])
-            text = node.get_text().strip() if is_text else ""
-            if is_text and (
-                    not text
-                    or (rect.y0 >= height * 0.88 and re.fullmatch(
-                        r"[\s—–-]*\d+[\s—–-]*", text
-                    ))
-            ):
-                continue
-            items.append((node, rect, text, _pdf_style_number(node, "font-size")))
-        items.sort(key=lambda item: (item[1].y0, item[1].x0))
-        lines = [item for item in items if item[2]]
-        left = min((item[1].x0 for item in lines), default=0)
-        right = max((item[1].x1 for item in lines), default=0)
-        steps = [
-            b[1].y0 - a[1].y0
-            for a, b in zip(lines, lines[1:])
-            if 0 < b[1].y0 - a[1].y0 < max(a[3], b[3]) * 3
-        ]
-        line_step = median(steps) if steps else 0
-        for node, rect, text, size in items:
-            if not text:
-                md = converter.convert_soup(soup=node).strip()
-                if md:
-                    paragraphs.append(md)
-                previous = None
-                continue
-            merge = False
-            if previous is not None and not _pdf_paragraph_start(text):
-                previous_rect, previous_size, previous_text = previous
-                same_size = abs(size - previous_size) <= max(size, previous_size) * 0.2
-                if previous_page == page_index:
-                    merge = (
-                        same_size
-                        and rect.y0 > previous_rect.y0
-                        and rect.y0 - previous_rect.y0 <= line_step * 1.4
-                        and previous_rect.x1 >= right - size * 1.5
-                        and rect.x0 < left + size * 0.8
-                    )
-                elif previous_page == page_index - 1:
-                    merge = (
-                        same_size
-                        and previous_rect.y1 >= previous_height * 0.72
-                        and rect.y0 <= height * 0.3
-                        and rect.x0 < left + size * 0.8
-                        and not re.search(r"[。！？；：.!?;:][”’\"')）]*$", previous_text)
-                    )
-            if merge:
-                paragraphs[-1] = _pdf_join_lines(paragraphs[-1], text)
-            else:
-                paragraphs.append(text)
-            previous = rect, size, text
-            previous_page = page_index
-            previous_height = height
-    return paragraphs
 
 
 def convert_docx_to_html(
@@ -885,176 +1053,6 @@ body { padding: 24px 16px; }
 """
 
 
-def _pdf_rect_style(
-        rect: fitz.Rect,
-) -> str:
-    return (
-        f"left:{rect.x0:g}pt;top:{rect.y0:g}pt;"
-        f"width:{rect.width:g}pt;height:{rect.height:g}pt"
-    )
-
-
-def _pdf_text_html(
-        page: fitz.Page,
-        table_rects: list[fitz.Rect],
-) -> str:
-    result = []
-    blocks = page.get_text("dict", sort=True).get("blocks", [])
-    for block in blocks:
-        if block.get("type") != 0:
-            continue
-        for line in block.get("lines", []):
-            spans = line.get("spans", [])
-            text = "".join(str(span.get("text") or "") for span in spans)
-            if not text:
-                continue
-            rect = fitz.Rect(line.get("bbox", (0, 0, 0, 0)))
-            if any(rect.intersects(table_rect) for table_rect in table_rects):
-                continue
-            size = max(float(spans[0].get("size") or 1), 1)
-            family = html_lib.escape(str(spans[0].get("font") or "Arial"))
-            result.append(
-                f'<span class="pdf-semantic-text" style="{_pdf_rect_style(rect)};'
-                f'font-size:{size:g}pt;font-family:{family}">'
-                f"{html_lib.escape(text)}</span>"
-            )
-    return "".join(result)
-
-
-def _pdf_table_html(
-        page: fitz.Page,
-) -> tuple[str, list[fitz.Rect]]:
-    result = []
-    rects = []
-    for table_index, table in enumerate(page.find_tables().tables, 1):
-        table_rect = fitz.Rect(table.bbox)
-        rects.append(table_rect)
-        extracted = table.extract()
-        body = []
-        for row_index, row in enumerate(table.rows):
-            row_rect = fitz.Rect(row.bbox)
-            cells = []
-            for column_index, cell in enumerate(row.cells):
-                if cell is None:
-                    continue
-                cell_rect = fitz.Rect(cell)
-                value = extracted[row_index][column_index]
-                cells.append(
-                    f'<td style="left:{cell_rect.x0 - table_rect.x0:g}pt;top:0pt;'
-                    f'width:{cell_rect.width:g}pt;height:{row_rect.height:g}pt">'
-                    f"{html_lib.escape(str(value or ''))}</td>"
-                )
-            body.append(
-                f'<tr style="left:0;top:{row_rect.y0 - table_rect.y0:g}pt;'
-                f'width:{table_rect.width:g}pt;height:{row_rect.height:g}pt">'
-                f"{''.join(cells)}</tr>"
-            )
-        result.append(
-            f'<table class="pdf-semantic-table" data-table="{table_index}" '
-            f'style="{_pdf_rect_style(table_rect)}"><tbody>{"".join(body)}</tbody></table>'
-        )
-    return "".join(result), rects
-
-
-def _pdf_image_html(
-        page_index: int,
-        page: fitz.Page,
-        media_dir: Path,
-) -> str:
-    result = []
-    for image_index, info in enumerate(page.get_image_info(xrefs=True), 1):
-        xref = int(info.get("xref") or 0)
-        if not xref:
-            continue
-        image = page.parent.extract_image(xref)
-        suffix = str(image.get("ext") or "png")
-        name = f"page-{page_index + 1}-image-{image_index}.{suffix}"
-        path = media_dir / name
-        if not path.exists():
-            path.write_bytes(image["image"])
-        rects = page.get_image_rects(xref) or [fitz.Rect(info["bbox"])]
-        for rect in rects:
-            result.append(
-                f'<img class="pdf-semantic-image" data-image="{image_index}" '
-                f'src="{html_lib.escape(media_dir.name + "/" + name)}" alt="" '
-                f'style="{_pdf_rect_style(fitz.Rect(rect))}">'
-            )
-    return "".join(result)
-
-
-def _pdf_vector_image_html(
-        page_index: int,
-        page: fitz.Page,
-        media_dir: Path,
-        table_rects: list[fitz.Rect],
-) -> str:
-    candidates = []
-    for drawing in page.get_drawings():
-        rect = fitz.Rect(drawing["rect"])
-        if (
-                len(drawing.get("items", [])) > 2
-                and rect.width > 2
-                and rect.height > 2
-                and not any(rect.get_area() > table.get_area() * 0.5 for table in table_rects)
-        ):
-            candidates.append(rect)
-    if not candidates:
-        return ""
-    clip = fitz.Rect(
-        min(rect.x0 for rect in candidates),
-        min(rect.y0 for rect in candidates),
-        max(rect.x1 for rect in candidates),
-        max(rect.y1 for rect in candidates),
-    )
-    name = f"page-{page_index + 1}-vector-1.png"
-    path = media_dir / name
-    if not path.exists():
-        page.get_pixmap(matrix=fitz.Matrix(2, 2), clip=clip, alpha=True).save(path)
-    return (
-        f'<img class="pdf-semantic-image" data-image-kind="vector" '
-        f'src="{html_lib.escape(media_dir.name + "/" + name)}" alt="" '
-        f'style="{_pdf_rect_style(clip)}">'
-    )
-
-
-def _convert_pdf_to_semantic_html(
-        file_path: Path,
-        save_path: Path,
-) -> str:
-    media_dir = save_path.parent / "media"
-    media_dir.mkdir(parents=True, exist_ok=True)
-    with fitz.open(file_path) as document:
-        pages = []
-        print_styles = []
-        for index, page in enumerate(document):
-            tables, table_rects = _pdf_table_html(page)
-            semantic = (
-                '<div class="pdf-semantic" aria-label="PDF semantic content">'
-                f"{_pdf_text_html(page, table_rects)}"
-                f"{tables}"
-                f"{_pdf_image_html(index, page, media_dir)}"
-                f"{_pdf_vector_image_html(index, page, media_dir, table_rects)}"
-                "</div>"
-            )
-            width, height = page.rect.width, page.rect.height
-            pages.append(
-                f'<section class="pdf-page" data-page="{index + 1}" '
-                f'style="width:{width:g}pt;aspect-ratio:{width:g} / {height:g}">{semantic}</section>'
-            )
-            print_styles.append(
-                f"@page pdf-page-{index + 1} {{ size: {width:g}pt {height:g}pt; margin: 0; }}"
-            )
-        html = (
-            '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'<title>{html_lib.escape(file_path.stem)}</title>'
-            f"<style>{PDF_HTML_CSS}\n{''.join(print_styles)}</style>"
-            f'</head><body><main class="pdf-document">{"".join(pages)}</main></body></html>'
-        )
-    save_path.write_text(html, encoding="utf-8")
-    return html
-
-
 def convert_pdf_to_html(
         file_path: str | Path,
         save_path: str | Path | None = None,
@@ -1068,8 +1066,15 @@ def convert_pdf_to_html(
     file_path = Path(file_path)
     if not file_path.exists():
         raise Exception("文件不存在")
-    save_path = Path(save_path) if save_path else file_path.with_suffix(".html")
-    save_path.parent.mkdir(parents=True, exist_ok=True)
+    save_path = (
+        Path(save_path) 
+        if save_path
+        else file_path.with_suffix(".html")
+    )
+    save_path.parent.mkdir(
+        parents=True, 
+        exist_ok=True,
+    )
     html = _convert_pdf_to_semantic_html(
         file_path=file_path,
         save_path=save_path,
@@ -1088,7 +1093,7 @@ def convert_pdf_to_html(
                 presence_penalty=kwargs.get("presence_penalty", 0),
             )
         if base_url:
-            image["src"] = urljoin(f"{base_url}/", src)
+            image["src"] = f"{base_url}/{Path(src).name}"
     html = str(soup)
     save_path.write_text(html, encoding="utf-8")
     return html

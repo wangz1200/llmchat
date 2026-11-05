@@ -18,6 +18,7 @@ from app.api.base import Result
 from app.service.file import (
     file as file_service,
 )
+from app.agent.file import SyncFileAgent
 
 
 class ParseFileItem(BaseModel):
@@ -173,6 +174,8 @@ async def add_file_req(
         file_id = int(file_id or 0) or shared.sid.new()
         name = (name or file.filename or "").strip()
         ext = Path(file.filename or "").suffix
+        if ext.lower() == ".csv":
+            raise ValueError("暂不支持 CSV 文件")
         content = await file.read()
         if not content:
             raise ValueError("文件内容为空")
@@ -291,7 +294,8 @@ async def sync_file_req(
         ]
         if not file_ids:
             raise ValueError("文件不能为空")
-        result = file_service.sync_file(
+        agent = SyncFileAgent(
+            state=file_service.state,
             file_id=file_ids,
             rebuild=req.rebuild,
             chunk_size=req.chunk_size,
@@ -300,9 +304,10 @@ async def sync_file_req(
                 if str(req.vector or "").strip() in {"", "default"}
                 else req.vector
             ),
-            llm=req.image_llm,
+            model=req.image_llm,
             type_=req.type_,
         )
+        result = agent.run()
         res.data = result
         res.msg = "文件同步成功"
     except Exception as ex:
@@ -348,9 +353,11 @@ async def parse_file_req(
                     file_path=file_path,
                     content=response.content,
                 )
-                html_path = file_service.parse_file(
-                    file_path=file_path,
+                html_path = SyncFileAgent(
+                    state=file_service.state,
                     vlm=item["vlm"],
+                ).parse_file(
+                    file_path=file_path,
                     rebuild=True,
                 )
                 results.append({

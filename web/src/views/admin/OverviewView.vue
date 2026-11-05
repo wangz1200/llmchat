@@ -19,7 +19,7 @@ import {
   taskStats,
 } from '@/mock/db'
 import { currentUser } from '@/utils/auth'
-import { formatBytes, relativeTime } from '@/utils/format'
+import { relativeTime } from '@/utils/format'
 
 const router = useRouter()
 const user = currentUser()
@@ -127,13 +127,6 @@ const quickActions = [
         :hint="`失败 ${taskStat.error} 个`"
         icon="chart"
         tone="violet"
-      />
-      <StatCard
-        label="存储占用"
-        :value="formatBytes(stats.storage)"
-        :hint="`${stats.activeUsers} 个活跃账号`"
-        icon="database"
-        tone="amber"
       />
     </div>
 
