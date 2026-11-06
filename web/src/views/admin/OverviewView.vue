@@ -104,7 +104,7 @@ const quickActions = [
       </div>
     </section>
 
-    <div class="stat-grid overview-stats">
+    <div class="stat-grid stat-grid-three overview-stats">
       <StatCard
         label="知识文档"
         :value="stats.files"

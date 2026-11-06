@@ -681,6 +681,12 @@
   gap: 14px;
 }
 
+@media (min-width: 1181px) {
+  .stat-grid-three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .stat-card {
   display: flex;
   flex-direction: column;

@@ -39,7 +39,7 @@ const routes = [
         path: 'users',
         name: 'users',
         component: UsersView,
-        meta: { title: '用户管理', desc: '维护平台账号、角色与启停状态。' },
+        meta: { title: '用户管理', desc: '维护平台账号、显示名、密码和备注。' },
       },
       {
         path: 'knowledge',

@@ -56,6 +56,10 @@ export function listFileChunks(fileId) {
   return requestJSON(`/file/chunk?${params.toString()}`)
 }
 
+export function getSyncOptions() {
+  return requestJSON('/file/sync/options')
+}
+
 export function syncFile(fileId, { rebuild = false, chunkSize = 3000 } = {}) {
   return requestJSON('/file/sync', {
     method: 'POST',

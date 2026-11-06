@@ -1,80 +1,105 @@
-# LLMChat Web
+# 成果报告AI助手 Web
 
-LLMChat 的前端工程：**流式问答工作台** + **管理后台**（用户 / 知识 / 任务）。
+Vue 3 + Vite + Vue Router 前端，提供流式问答工作台和管理后台。登录、问答、文件、报告、任务及用户操作已接入后端；`src/mock/db.js` 目前用于共享列表缓存、枚举和统计，不再提供演示数据。
 
-技术栈：Vue 3 + Vite + Vue Router，Markdown 渲染使用 `marked` + `DOMPurify`。
-当前版本为**纯前端演示**，所有数据来自 `src/mock`，不请求后端接口，刷新页面后恢复初始数据。
+## 启动与构建
 
-## 快速开始
+需要 Node.js 20.19+ 或 22.12+。
 
 ```bash
 cd web
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # http://127.0.0.1:5174
 npm run build      # 产物在 web/dist
 npm run preview    # 预览构建产物
 ```
 
-Node.js 20+（开发时使用 24.x、Vite 8）。
+后端应用和任务服务启动方式见[项目 README](../README.md)。同步、报告生成需要 `run_task.py` 持续运行。
+
+## 接口地址与登录
+
+`src/api/http.js` 导出的 `API_BASE` 默认是 `http://39.96.81.29:21000`。本地联调可创建 `web/.env.local`：
+
+```dotenv
+VITE_API_BASE=http://127.0.0.1:21000
+```
+
+使用 GX 环境时改为 `http://127.0.0.1:20000`。也可设置 `VITE_API_BASE=/api` 使用 Vite 开发代理；代理目标在 `vite.config.js` 中配置。修改环境变量后重启 Vite，生产环境需重新构建。
+
+各业务 API 模块直接调用真实接口，不受 `http.js` 中遗留的 `USE_MOCK` 占位开关控制，无需修改该开关接入后端。
+
+登录调用 `POST /auth/login`，需要有效账号。Token 保存于 `localStorage` 的 `llmchat.token`，业务请求携带 `Authorization: Bearer <token>`；未登录时路由守卫跳转登录页。
 
 ## 页面与路由
 
-路由使用 hash 模式（`#/chat`），静态部署无需额外的 rewrite 配置。
+路由使用 hash 模式，静态部署无需额外 rewrite。
 
-| 路由 | 页面 | 说明 |
+| 路由 | 页面 | 当前功能 |
 | --- | --- | --- |
-| `#/login` | 登录 | 演示环境任意账号密码可登录，默认视为已登录 |
-| `#/chat` | 流式问答 | 会话列表、逐字输出、深度思考、工具调用、引用来源、停止 / 重新生成 / 复制 / 反馈 |
-| `#/admin/overview` | 概览 | 核心指标、14 天问答趋势、任务分布、最近任务与文档、依赖服务状态 |
-| `#/admin/users` | 用户管理 | 搜索筛选、新建 / 编辑、角色与状态、重置密码、删除 |
-| `#/admin/knowledge` | 知识管理 | 文档上传（拖拽）、解析、向量同步、批量同步、Wiki 摘要与片段预览 |
-| `#/admin/tasks` | 任务管理 | 任务列表、进度自动刷新、执行 / 重置 / 删除、日志时间线、新建任务 |
+| `#/login` | 登录 | 真实账号登录及跳转 |
+| `#/chat` | 智能问答 | 会话历史、流式回答、思考内容、检索参数、引用片段、下载、停止生成 |
+| `#/admin/overview` | 概览 | 用户、知识、任务与会话数据概览 |
+| `#/admin/users` | 用户管理 | 搜索、分页、新建、编辑、重置密码、删除 |
+| `#/admin/knowledge` | 知识管理 | 上传、同步选项、Wiki 摘要、正文片段预览、原文件下载、删除 |
+| `#/admin/reports` | 报告管理 | 正文和模板管理、报告任务创建、DOCX 下载 |
+| `#/admin/tasks` | 任务管理 | 列表自动刷新、执行、重置、删除、任务参数和阶段日志 |
+
+用户管理仅使用后端支持的用户名、显示名、密码和备注；暂不展示角色、启停、邮箱和会话统计。知识管理暂不显示文件大小、存储占用及向量化指标。
+
+## 知识管理同步
+
+支持上传 PDF、DOCX、XLSX、PPTX、Markdown、TXT、JPG、JPEG、PNG，暂不支持 CSV。点击“同步”先打开选项，确认后创建 `file.sync` 任务；取消不会创建任务。
+
+- 内容提取模型、图片识别模型：调用 `GET /file/sync/options` 获取当前服务配置，按配置别名提交。图片识别默认关闭，海外开发配置可选 `deepseek-flash-vlm`。
+- 提取内容：Wiki、正文、图片、表格，默认选择 Wiki 和正文，至少选一项。
+- 重新解析：默认关闭，复用已有 HTML；更换图片模型时开启。
+- 高级选项：思考模式默认关闭，温度默认 `0.6`，父片段 `3000`、子片段 `300`、重叠 `30` 字符。
+- 确认后通过 `POST /task` 入队，任务服务完成解析、提取与同步；到任务管理查看进度和日志。
+
+模型选项每次打开弹窗重新读取，加载失败可重试。修改 YAML 模型配置后需重启应用与任务服务，再重新打开弹窗。配置中的密钥和模型服务地址不返回前端。
+
+## 请求与状态约定
+
+- 文件列表字段含 `file_wiki`，摘要直接使用数据库中的已有内容；下载通过 `GET /file/download?file_id=`。
+- 任务类型为 `file.sync`、`report.generate`，状态为 `waitting`、`running`、`finished`、`error`；刷新时同步更新当前任务及日志，并继续获取超过单页上限的记录。
+- 问答传递 `wiki_score`、`chunk_score`、`filter_chunk` 和 `thinking` 等参数。`filter_chunk=false` 按文件筛选资料，`true` 按片段筛选。
+- SSE 支持 `assistant`、`tool`、`reference` 消息；收到完成帧或 `[DONE]` 才按成功结束。提前断流、显式错误会显示失败，停止生成会取消请求并释放响应流。
+- 用户编辑可清空备注；未提交密码时保留原密码。
+- Redis 队列与数据库审计字段保持 `created_by`、`created_at`；部分查询接口使用 `user_id`、`datetime` 别名，页面按接口映射。
 
 ## 目录结构
 
-```
+```text
 web/
 ├── index.html
-├── vite.config.js          # @ 别名指向 src；后端代理示例（默认注释）
+├── vite.config.js          # @ 别名、5174 端口、/api 开发代理
 └── src/
-    ├── main.js             # 应用入口：路由 + 全局样式
-    ├── App.vue             # 路由出口 + 全局 Toast
-    ├── router/index.js     # 路由表与登录守卫
-    ├── api/http.js         # 后端请求占位（USE_MOCK = true）
-    ├── mock/
-    │   ├── db.js           # 演示数据与增删改查（reactive，页面间共享）
-    │   └── chat.js         # 流式问答事件流模拟（异步生成器）
+    ├── main.js
+    ├── App.vue             # 路由出口和全局 Toast
+    ├── router/index.js     # 路由和登录守卫
+    ├── api/                # auth、chat、file、report、task、user 请求
+    ├── mock/db.js          # 共享缓存、枚举和统计
     ├── layouts/AdminLayout.vue
     ├── views/
     │   ├── LoginView.vue
     │   ├── ChatView.vue
-    │   └── admin/{Overview,Users,Knowledge,Tasks}View.vue
-    ├── components/         # AppIcon、BaseModal、BaseDrawer、StatusBadge、PaginationBar 等
+    │   └── admin/          # Overview、Users、Knowledge、Reports、Tasks
+    ├── components/         # 弹窗、抽屉、分页、状态、文件 Markdown 等
     ├── composables/useToast.js
-    ├── utils/              # 时间 / 体积格式化、Markdown 渲染、登录态
-    └── styles/             # tokens.css（设计变量）、base.css、components.css
+    ├── utils/              # 格式化、Markdown、登录态
+    └── styles/             # 设计变量和公共组件样式
 ```
 
-## 设计与数据约定
+## 验证
 
-- 颜色、圆角、阴影等统一在 `src/styles/tokens.css` 中维护；通用按钮、表格、徽标、弹窗样式在 `components.css`。
-- 字段命名对齐后端表结构（`app/store/dao.py`）：
-  - 用户：`user / name / type / remark / created_at`，角色映射为 `admin / editor / viewer`；
-  - 文档：`name / ext / type / md5 / url / wiki`，另有 `parseStatus`、`vectorStatus` 等前端派生状态；
-  - 任务：`name / type / status / data / remark`，状态使用后端的 `waitting / running / finished / error`；
-  - 问答：请求体对齐 `app/api/chat.py` 的 `content / session_id / model / kb / db / score / thinking`。
-- 时间戳统一用毫秒，展示时走 `utils/format.js`。
+从项目根目录执行：
 
-## 接入后端
+```bash
+node test/frontend_api_fixed.mjs
+node test/frontend_sync_options.mjs
+npm run build --prefix web
+```
 
-1. 在 `src/api/http.js` 将 `USE_MOCK` 改为 `false`，按 `app/api/*.py` 补充接口方法；
-2. 在 `vite.config.js` 中启用 `/api` 代理（后端默认 `127.0.0.1:20000`）；
-3. 把各页面里 `@/mock/db` 的调用替换为接口调用，数据结构保持不变即可。
+本地回归覆盖 SSE 分包、断流和取消、任务刷新竞态、Wiki 映射、CSV 拒绝、用户接口及同步弹窗参数。`test/` 当前被 Git 忽略，新的检出环境需另行提供测试脚本。
 
-问答的 SSE 事件格式（`assistant` / `tool` / `reference`、以 `[DONE]` 结束）与 `src/mock/chat.js` 中的模拟事件一一对应：
-`ChatView.vue` 中 `sendMessage()` 的 `for await` 循环可以直接替换为 `fetch` + `ReadableStream` 解析。
-
-## 说明
-
-- 演示登录态保存在 `localStorage`（`llmchat.auth`、`llmchat.user`）；默认视为已登录，退出后由路由守卫跳转登录页。
-- 所有增删改操作只影响内存数据；任务页的「自动刷新」每 2 秒推进一次运行中任务的进度。
+`node test/frontend_live_fixed.mjs` 会连接真实 oversea.dev 服务，创建并清理临时账号，核验用户、文件和任务接口；执行前检查脚本中的地址。详细变更与验证记录见[工作日志](../工作日志.md)。

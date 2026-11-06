@@ -4,7 +4,6 @@ from functools import partial
 import json
 from pathlib import Path
 import re
-import sys
 from typing import Any, Callable, TypedDict
 import bs4
 from langgraph.graph import END, START, StateGraph
@@ -538,15 +537,7 @@ JSON 对象只包含 name 字段，值必须是非空字符串。
         }
         for file_id in self.file_ids:
             self._progress(f"文件 {file_id} 开始提取 {chunk_type}")
-            try:
-                extracted[file_id][key] = extract(html=state["html"][file_id])
-            except Exception as ex:
-                if chunk_type != FILE_WIKI_TYPE:
-                    raise
-                print(f"[warn] wiki extract failed: {ex}", file=sys.stderr)
-                self._progress(f"文件 {file_id} Wiki 提取失败，继续处理其他内容：{ex}")
-                extracted[file_id][key] = ""
-                continue
+            extracted[file_id][key] = extract(html=state["html"][file_id])
             self._progress(f"文件 {file_id} {chunk_type} 提取完成")
         return {"extracted": extracted}
 

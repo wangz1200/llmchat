@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 import AppIcon from '@/components/AppIcon.vue'
 import BaseDrawer from '@/components/BaseDrawer.vue'
@@ -18,6 +18,7 @@ import {
 import {
   deleteFile as deleteFileApi,
   downloadFile as downloadFileApi,
+  getSyncOptions,
   listFileChunks,
   listFiles,
   uploadFile as uploadFileApi,
@@ -113,8 +114,111 @@ watch([page, pageSize], () => {
 /* ---------------- 行内操作 ---------------- */
 
 const syncingId = ref(0)
+const syncOpen = ref(false)
+const syncTarget = ref(null)
+const syncLoading = ref(false)
+const syncError = ref('')
+const syncOptionsError = ref('')
+const syncModels = reactive({ llm_models: [], vlm_models: [], vector: 'default' })
+let syncOptionsRequestId = 0
+const syncForm = reactive({
+  llm: '',
+  vlm: '',
+  rebuild: false,
+  thinking: false,
+  temperature: 0.6,
+  chunk_size: 3000,
+  split_size: 300,
+  overlap: 30,
+  type_: ['file.wiki', 'file.text'],
+})
+const syncTypes = [
+  { value: 'file.wiki', label: 'Wiki 摘要' },
+  { value: 'file.text', label: '正文' },
+  { value: 'file.image', label: '图片' },
+  { value: 'file.table', label: '表格' },
+]
 
-async function doSync(file) {
+async function loadSyncOptions() {
+  const requestId = ++syncOptionsRequestId
+  syncLoading.value = true
+  syncOptionsError.value = ''
+  try {
+    const data = await getSyncOptions()
+    if (requestId !== syncOptionsRequestId || !syncOpen.value) return
+    syncModels.llm_models = data?.llm_models || []
+    syncModels.vlm_models = data?.vlm_models || []
+    syncModels.vector = data?.vector || 'default'
+    if (!syncModels.llm_models.some(item => item.name === syncForm.llm)) {
+      syncForm.llm = syncModels.llm_models[0]?.name || ''
+    }
+    if (syncForm.vlm && !syncModels.vlm_models.some(item => item.name === syncForm.vlm)) {
+      syncForm.vlm = ''
+    }
+    if (!syncForm.llm) syncOptionsError.value = '当前服务未配置内容提取模型'
+  } catch (error) {
+    if (requestId === syncOptionsRequestId && syncOpen.value) {
+      syncOptionsError.value = error.message || '模型配置加载失败'
+    }
+  } finally {
+    if (requestId === syncOptionsRequestId) syncLoading.value = false
+  }
+}
+
+function openSync(file) {
+  if (syncingId.value) return
+  syncTarget.value = file
+  Object.assign(syncForm, {
+    llm: '', vlm: '', rebuild: false, thinking: false, temperature: 0.6,
+    chunk_size: 3000, split_size: 300, overlap: 30,
+    type_: ['file.wiki', 'file.text'],
+  })
+  syncError.value = ''
+  syncModels.llm_models = []
+  syncModels.vlm_models = []
+  syncOpen.value = true
+  loadSyncOptions()
+}
+
+watch(syncOpen, open => {
+  if (!open) {
+    syncOptionsRequestId += 1
+    syncLoading.value = false
+  }
+})
+
+async function doSync() {
+  if (syncingId.value || !syncTarget.value || syncLoading.value || syncOptionsError.value) return
+  syncError.value = ''
+  if (!syncModels.llm_models.some(item => item.name === syncForm.llm)) {
+    syncError.value = '请选择内容提取模型'
+    return
+  }
+  if (syncForm.vlm && !syncModels.vlm_models.some(item => item.name === syncForm.vlm)) {
+    syncError.value = '请选择有效的图片识别模型'
+    return
+  }
+  if (!syncForm.type_.length) {
+    syncError.value = '请至少选择一种提取内容'
+    return
+  }
+  const chunkSize = Number(syncForm.chunk_size)
+  const splitSize = Number(syncForm.split_size)
+  const overlap = Number(syncForm.overlap)
+  const temperature = Number(syncForm.temperature)
+  if (!Number.isInteger(chunkSize) || chunkSize <= 0 || !Number.isInteger(splitSize) || splitSize <= 0) {
+    syncError.value = '父片段长度和子片段长度必须是正整数'
+    return
+  }
+  if (syncForm.overlap === '' || !Number.isInteger(overlap) || overlap < 0 || overlap >= splitSize) {
+    syncError.value = '重叠长度必须是非负整数，且小于子片段长度'
+    return
+  }
+  if (syncForm.temperature === '' || !Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+    syncError.value = '温度必须在 0 到 2 之间'
+    return
+  }
+  const file = syncTarget.value
   syncingId.value = file.id
   try {
     await createTask({
@@ -122,20 +226,24 @@ async function doSync(file) {
       type: 'file.sync',
       data: {
         file_id: file.id,
-        llm: 'qwen3_5-122b-a10b-ali',
-        vlm: 'qwen3_5-122b-a10b-ali-vlm',
-        vector: 'kb',
-        rebuild: false,
-        chunk_size: 3000,
-        split_size: 300,
-        overlap: 30,
-        type_: ['file.wiki', 'file.text'],
+        llm: syncForm.llm,
+        vlm: syncForm.vlm,
+        vector: syncModels.vector,
+        rebuild: Boolean(syncForm.rebuild),
+        thinking: Boolean(syncForm.thinking),
+        temperature,
+        chunk_size: chunkSize,
+        split_size: splitSize,
+        overlap,
+        type_: [...syncForm.type_],
       },
       remark: '知识管理列表手动触发',
     })
+    syncOpen.value = false
     toast.success('已创建同步任务，可在任务管理中查看进度')
   } catch (error) {
-    toast.error(error.message || '创建同步任务失败')
+    syncError.value = error.message || '创建同步任务失败'
+    if (!syncOpen.value) toast.error(syncError.value)
   } finally {
     syncingId.value = 0
   }
@@ -175,6 +283,11 @@ const currentChunks = ref([])
 const chunksLoading = ref(false)
 const chunksError = ref('')
 let chunksRequestId = 0
+
+onBeforeUnmount(() => {
+  syncOptionsRequestId += 1
+  chunksRequestId += 1
+})
 
 function openDetail(file) {
   current.value = file
@@ -232,11 +345,11 @@ const uploadInput = ref(null)
 const dragOver = ref(false)
 const uploading = ref(false)
 const selectedFile = ref(null)
-const upload = reactive({ name: '', ext: '', type: 'kb', remark: '', progress: 0 })
+const upload = reactive({ name: '', ext: '', remark: '', progress: 0 })
 const acceptedExtensions = ['pdf', 'docx', 'xlsx', 'pptx', 'md', 'markdown', 'txt', 'jpg', 'jpeg', 'png']
 
 function openUpload() {
-  Object.assign(upload, { name: '', ext: '', type: 'kb', remark: '', progress: 0 })
+  Object.assign(upload, { name: '', ext: '', remark: '', progress: 0 })
   selectedFile.value = null
   dragOver.value = false
   uploadOpen.value = true
@@ -282,7 +395,6 @@ async function doUpload() {
     await uploadFileApi({
       file: selectedFile.value,
       name: baseName,
-      type: upload.type,
       remark: upload.remark.trim(),
     })
     clearInterval(timer)
@@ -323,7 +435,7 @@ async function refresh() {
       </div>
     </div>
 
-    <div class="stat-grid">
+    <div class="stat-grid stat-grid-three">
       <StatCard label="文档总数" :value="stats.total" unit="份" :hint="`待处理 ${stats.pending} 份`" icon="file" />
       <StatCard
         label="已解析"
@@ -380,8 +492,8 @@ async function refresh() {
                     type="button"
                     :title="syncingId === file.id ? '同步中…' : '同步'"
                     :aria-label="`同步 ${file.name}`"
-                    :disabled="syncingId === file.id"
-                    @click="doSync(file)"
+                    :disabled="Boolean(syncingId)"
+                    @click="openSync(file)"
                   >
                     {{ syncingId === file.id ? '同步中…' : '同步' }}
                   </button>
@@ -410,6 +522,72 @@ async function refresh() {
 
       <PaginationBar v-model:page="page" v-model:page-size="pageSize" :total="total" />
     </div>
+
+    <BaseModal
+      v-model:open="syncOpen"
+      title="同步选项"
+      :subtitle="syncTarget ? `文件：${syncTarget.name}` : ''"
+      :close-on-mask="!syncingId"
+      width="660px"
+    >
+      <div class="form-stack">
+        <p v-if="syncLoading" class="field-hint" role="status">正在读取模型配置…</p>
+        <div v-if="syncOptionsError" class="sync-options-error" role="alert">
+          <span class="field-error">{{ syncOptionsError }}</span>
+          <button class="btn btn-ghost btn-sm" type="button" :disabled="syncLoading" @click="loadSyncOptions">重试</button>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-label" for="sync-llm">内容提取模型<span class="req">*</span></label>
+            <select id="sync-llm" v-model="syncForm.llm" class="select" :disabled="syncLoading || Boolean(syncingId)">
+              <option value="" disabled>请选择模型</option>
+              <option v-for="item in syncModels.llm_models" :key="item.name" :value="item.name">{{ item.name }}</option>
+            </select>
+            <span class="field-hint">用于提取 Wiki、图片和表格名称。</span>
+          </div>
+          <div class="field">
+            <label class="field-label" for="sync-vlm">图片识别模型</label>
+            <select id="sync-vlm" v-model="syncForm.vlm" class="select" :disabled="syncLoading || Boolean(syncingId)">
+              <option value="">不识别图片内容</option>
+              <option v-for="item in syncModels.vlm_models" :key="item.name" :value="item.name">{{ item.name }}</option>
+            </select>
+            <span class="field-hint">用于识别图片中的文字和内容。</span>
+          </div>
+        </div>
+        <fieldset class="sync-extract-types" :disabled="Boolean(syncingId)">
+          <legend class="field-label">提取内容</legend>
+          <div class="sync-type-options">
+            <label v-for="item in syncTypes" :key="item.value" class="sync-type-option">
+              <input v-model="syncForm.type_" type="checkbox" :value="item.value" />{{ item.label }}
+            </label>
+          </div>
+        </fieldset>
+        <div class="field">
+          <label class="switch">
+            <input v-model="syncForm.rebuild" type="checkbox" :disabled="Boolean(syncingId)" />
+            <span class="switch-track"></span>重新解析文件
+          </label>
+          <span class="field-hint">开启后重新读取原文件。更换图片识别模型时，请同时开启此选项。</span>
+        </div>
+        <details class="sync-advanced">
+          <summary>高级选项</summary>
+          <div class="form-stack">
+            <div class="form-grid">
+              <div class="field"><label class="field-label" for="sync-chunk-size">父片段长度（字符）</label><input id="sync-chunk-size" v-model.number="syncForm.chunk_size" class="input" type="number" min="1" step="1" :disabled="Boolean(syncingId)" /></div>
+              <div class="field"><label class="field-label" for="sync-split-size">子片段长度（字符）</label><input id="sync-split-size" v-model.number="syncForm.split_size" class="input" type="number" min="1" step="1" :disabled="Boolean(syncingId)" /></div>
+              <div class="field"><label class="field-label" for="sync-overlap">重叠长度（字符）</label><input id="sync-overlap" v-model.number="syncForm.overlap" class="input" type="number" min="0" :max="Math.max(0, Number(syncForm.split_size) - 1)" step="1" :disabled="Boolean(syncingId)" /></div>
+              <div class="field"><label class="field-label" for="sync-temperature">温度</label><input id="sync-temperature" v-model.number="syncForm.temperature" class="input" type="number" min="0" max="2" step="0.1" :disabled="Boolean(syncingId)" /></div>
+            </div>
+            <label class="switch"><input v-model="syncForm.thinking" type="checkbox" :disabled="Boolean(syncingId)" /><span class="switch-track"></span>启用思考模式</label>
+          </div>
+        </details>
+        <p v-if="syncError" class="field-error" role="alert">{{ syncError }}</p>
+      </div>
+      <template #footer="{ close }">
+        <button class="btn btn-ghost" type="button" :disabled="Boolean(syncingId)" @click="close">取消</button>
+        <button class="btn btn-primary" type="button" :disabled="Boolean(syncingId) || syncLoading || Boolean(syncOptionsError)" @click="doSync">{{ syncingId ? '提交中…' : '开始同步' }}</button>
+      </template>
+    </BaseModal>
 
     <!-- 上传 -->
     <BaseModal
@@ -448,18 +626,9 @@ async function refresh() {
           </template>
         </div>
 
-        <div class="form-grid">
-          <div class="field">
-            <label class="field-label" for="file-type">类别</label>
-            <select id="file-type" v-model="upload.type" class="select">
-              <option value="kb">知识库</option>
-              <option value="chat">对话附件</option>
-            </select>
-          </div>
-          <div class="field">
-            <label class="field-label" for="file-name">文档名称</label>
-            <input id="file-name" v-model="upload.name" class="input" type="text" placeholder="默认使用文件名" />
-          </div>
+        <div class="field">
+          <label class="field-label" for="file-name">文档名称</label>
+          <input id="file-name" v-model="upload.name" class="input" type="text" placeholder="默认使用文件名" />
         </div>
 
         <div class="field">
@@ -555,6 +724,42 @@ async function refresh() {
 </template>
 
 <style scoped>
+.sync-extract-types {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sync-type-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-top: 8px;
+}
+
+.sync-type-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sync-advanced summary {
+  color: var(--ink-500);
+  cursor: pointer;
+}
+
+.sync-advanced > .form-stack {
+  margin-top: 14px;
+}
+
+.sync-options-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .knowledge-card {
   margin-top: 16px;
   overflow: hidden;

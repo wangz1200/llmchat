@@ -54,6 +54,7 @@ redis:
   password: gxAI!@3456
   name: oversea
 
+
 embedder:
   type: remote
   url: http://10.133.95.149:21000/v1/embeddings
@@ -121,6 +122,17 @@ lm:
     model: qwen3.5-122b-a10b
     url: https://dashscope.aliyuncs.com/compatible-mode/v1
     key: sk-989b8440569d4085872b19e42ca4757b
+    max_tokens: 32768
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+
+  - type: vlm
+    name: deepseek-flash-vlm
+    family: deepseek
+    model: deepseek-flash
+    url: https://api.deepseek.com
+    key: sk-06a70dff61d645fc97163226a4386146
     max_tokens: 32768
     temperature: 0.6
     top_p: 0.95

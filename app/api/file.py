@@ -75,7 +75,7 @@ class FileSyncReq(BaseModel):
 
     data: FileSyncItem | list[FileSyncItem]
     chunk_size: int = 3000
-    vector: str = "default"
+    vector: str = "kb"
     image_llm: str = "llm"
     type_: str | list[str] | None = None
     rebuild: bool = True
@@ -160,7 +160,7 @@ async def add_file_req(
         type: str = fa.Form(default=""),
         url: str = fa.Form(default=""),
         remark: str = fa.Form(default=""),
-        vector: str = fa.Form(default=""),
+        vector: str = fa.Form(default="kb"),
 ) -> Result:
     res = Result()
     file_path = None
@@ -250,27 +250,16 @@ def update_file_req(
     return res
 
 
-def _kb_collection() -> str:
-    """取配置中的知识库向量集合名称，未配置时回退 default。"""
-    try:
-        for item in file_service.state.config.vector.collection:
-            if str(getattr(item, "type", "")).strip().lower() == "kb":
-                return str(item.name)
-    except Exception:
-        pass
-    return "default"
-
-
 async def delete_file_req(
     r: fa.Request,
     file_id: str | int,
-    collection: str = "",
+    collection: str = "kb",
 ) -> Result:
     res = Result()
     try:
         file_service.delete_file(
             file_id=file_id,
-            vector=collection or _kb_collection(),
+            vector=collection,
         )
         res.msg = "删除文件成功"
     except Exception as ex:
@@ -299,17 +288,40 @@ async def sync_file_req(
             file_id=file_ids,
             rebuild=req.rebuild,
             chunk_size=req.chunk_size,
-            vector=(
-                _kb_collection()
-                if str(req.vector or "").strip() in {"", "default"}
-                else req.vector
-            ),
+            vector=req.vector,
             model=req.image_llm,
             type_=req.type_,
         )
         result = agent.run()
         res.data = result
         res.msg = "文件同步成功"
+    except Exception as ex:
+        res.code = -1
+        res.msg = str(ex)
+    return res
+
+
+def get_sync_options_req() -> Result:
+    res = Result()
+    try:
+        config = file_service.state.config
+        llm_models = []
+        vlm_models = []
+        for name, model in config.lm.items():
+            item = {
+                "name": name,
+                "model": model.model,
+                "family": model.family,
+            }
+            if model.type == "llm":
+                llm_models.append(item)
+            elif model.type == "vlm":
+                vlm_models.append(item)
+        res.data = {
+            "llm_models": llm_models,
+            "vlm_models": vlm_models,
+            "vector": "kb",
+        }
     except Exception as ex:
         res.code = -1
         res.msg = str(ex)
@@ -522,6 +534,11 @@ def init(
         path="/sync",
         endpoint=sync_file_req,
         methods=["POST"],
+    )
+    router.add_api_route(
+        path="/sync/options",
+        endpoint=get_sync_options_req,
+        methods=["GET"],
     )
     router_no_auth.add_api_route(
         path="/download",

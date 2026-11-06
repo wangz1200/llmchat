@@ -225,7 +225,7 @@ async function loadTaskLogs(taskId) {
       status: String(row.log_status || ''),
       remark: String(row.log_remark || ''),
       time: Number(row.datetime || 0) * 1000,
-    }))
+    })).sort((a, b) => b.time - a.time || Number(b.id) - Number(a.id))
   } catch (error) {
     if (requestId === logRequestId && detailOpen.value && current.value?.id === taskId) {
       toast.error(`任务日志加载失败：${error.message || '未知错误'}`)

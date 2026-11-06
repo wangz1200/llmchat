@@ -1,16 +1,18 @@
-# 海外报告助手（llmchat）
+# 成果报告AI助手（llmchat）
 
 本地化 LLM 应用，面向知识库问答、共享财务问答和报告生成，包含后端服务与 Vue 3 前端。
 
 主要能力：
 
 - FastAPI 主服务，提供 SSE 流式问答、文件、报告、任务和用户接口
-- 知识库问答 `KbAgent`：多轮会话、历史摘要、关键词检索、父子 chunk 召回
-- 文件上传、解析、Wiki 提取、父子切片、向量化
+- 基于 LangGraph 的 `KbAgent`、`DbAgent`、`SyncFileAgent` 和 `ReportAgent`
+- 知识库问答：多轮会话、意图分析、Wiki 召回、正文检索、父块回溯和资料筛选
+- 文件上传、解析、Wiki 提取、父子切片和向量同步；同步前可选择模型及处理参数
+- 独立 Redis 任务服务，并行处理文件同步与报告生成，按任务类型实施跨进程全局限流
 - PDF 直接转换为保留页面布局的语义 HTML，支持文字、表格、图片提取和跨页自然段衔接
 - 报告模板管理、报告生成、思考模式切换和 DOCX 下载
-- Milvus 向量检索与 Reranker 重排
-- 海外报告助手 Web 前端：登录、问答、知识管理、报告管理、任务管理、用户管理
+- Milvus 向量检索，支持分别设置 Wiki 和正文检索阈值
+- Vue 3 Web 前端：真实登录、问答、知识管理、报告管理、任务管理、用户管理
 
 ## 快速启动
 
@@ -21,7 +23,7 @@
 - Redis
 - Milvus
 - Embedding、Reranker、LLM/VLM 服务
-- Pandoc（项目已提供 `script/pandoc`，Windows/Linux 路径由 `run_app.py` 设置）
+- Pandoc（项目已提供 `script/pandoc`，应用及任务启动入口按 Windows/Linux 设置路径）
 - 文件解析依赖 PyMuPDF（`fitz`）、`python-docx`、`pdf2docx` 等 Python 库；PDF 转 HTML 使用 PyMuPDF 直接解析
 - Node.js 20.19+ 或 22.12+（前端）
 
@@ -29,13 +31,13 @@
 
 配置文件位于 `config/`：
 
-- `config.oversea.yaml`：正式环境配置
 - `config.oversea.dev.yaml`：海外开发环境配置（默认端口 `21000`）
 - `config.audit.dev.yaml`：审计局开发环境配置
 - `config.gx.dev.yaml`：GX / 共享财务开发环境配置（默认端口 `20000`）
-- `config.example.yaml`：脱敏配置模板
 
 配置包含数据库、Redis、Milvus 和模型服务凭据，请勿提交真实密钥。
+
+启动时请显式指定实际存在的配置文件。模型参数使用 `lm` 下的 `name` 别名；`type: llm` 用于内容提取，`type: vlm` 用于图片识别。海外开发配置已包含 `deepseek-flash-vlm`。修改模型配置后，需要重启应用和任务服务；知识管理的模型选项从运行中的服务读取。
 
 ### 启动后端
 
@@ -92,7 +94,9 @@ app/agent/
 
 Agent 统一在构造函数中接收业务输入和运行配置。图节点与条件路由只接收各自的 state，不通过 `partial` 传递额外配置；Agent 内的辅助函数也统一使用成员方法。执行时调用无参的 `KbAgent.chat()`、`DbAgent.chat()`、`ReportAgent.generate()` 或 `SyncFileAgent.run()`。
 
-`SyncFileAgent` 是独立业务 Agent。模型、文件范围、切片和向量集合等参数保存在实例属性中，`SyncFileState` 只传递文件内容、提取结果、切片及最终结果等节点数据。图按校验 → 解析 → Wiki → 正文 → 图片 → 表格 → 切片 → 事务写库 → 向量同步 → 完成执行。创建 Agent 时传入业务参数，通过 `run()` 执行；图不读取任务记录，也不管理队列、任务状态或任务日志。任务执行层 `SyncFileTask` 负责读取任务参数、创建 Agent 并通过进度回调写日志；队列消费、状态更新和并发限制由 Worker 负责。API 可直接使用该 Agent。底层格式转换和数据库、向量库访问继续使用现有基础组件；构造参数 `vector=""` 可跳过向量节点，`type_` 控制提取类型。
+`SyncFileAgent` 是独立业务 Agent。模型、文件范围、切片和向量集合等参数保存在实例属性中，`SyncFileState` 只传递文件内容、提取结果、切片及最终结果等节点数据。图按校验 → 解析 → Wiki → 正文 → 图片 → 表格 → 切片 → 事务写库 → 向量同步 → 完成执行。`SyncFileTask` 读取任务参数并创建 Agent；Worker 负责队列消费、最终状态和并发限制。API 也可直接使用该 Agent。底层格式转换和数据库、向量库访问复用现有基础组件；直接构造 Agent 时，`vector=""` 可跳过向量节点，`type_` 控制提取类型。
+
+同步和报告 Agent 的节点通过 `TaskProgress` 记录开始、完成及失败，并在同一事务内追加 `task_log`、更新 `task.status` 和 `task.remark`。`task_id=0` 时不写任务日志和状态。提取异常向上传递，任务标记为 `error`；Wiki 提取失败不会继续写库并误报成功。
 
 ```bash
 python run_task.py --config ./config/config.gx.dev.yaml
@@ -183,8 +187,10 @@ Authorization: Bearer <token>
 | Chat | `GET /chat/log`、`GET /chat/log/list` | 查询聊天日志 |
 | File | `POST /file` | 上传文件 |
 | File | `GET /file/list` | 文件列表 |
+| File | `GET /file/chunk?file_id=` | 查询文件片段，支持按类型和父块筛选 |
 | File | `POST /file/parse` | 解析文件 |
-| File | `POST /file/sync` | 生成切片并同步向量 |
+| File | `POST /file/sync` | 直接解析、提取并同步文件；后台任务使用 `POST /task` |
+| File | `GET /file/sync/options` | 当前配置的内容模型、图片模型及知识库集合 |
 | File | `GET /file/download?file_id=` | 下载原始文件（带扩展名） |
 | File | `GET /file/{file_id}/table/{name}` | 读取表格 HTML |
 | File | `GET /file/{file_id}/media/{name}` | 读取图片等媒体 |
@@ -192,8 +198,10 @@ Authorization: Bearer <token>
 | Report | `POST /report`、`PUT /report`、`DELETE /report` | 新建、更新、删除报告 |
 | Report | `GET /report/download?report_id=` | 下载报告 DOCX |
 | Report | `/report/template`、`/report/template/upload` | 模板查询、新建、上传 |
-| Task | `/task`、`/task/log` | 任务及任务日志 |
-| User | `/user` | 用户管理 |
+| Task | `POST /task`、`GET /task/list` | 创建并入队任务、分页查询任务 |
+| Task | `POST /task/run`、`POST /task/reset` | 重新入队、重置任务 |
+| Task | `GET /task/log?task_id=` | 查询任务阶段日志 |
+| User | `/user`、`GET /user/list` | 用户查询、新建、更新、删除与密码重置 |
 
 `POST /chat/chat` 常用参数：
 
@@ -205,9 +213,12 @@ Authorization: Bearer <token>
 | `kb` | 是否启用知识库问答 |
 | `db` | 是否启用数据库问答 |
 | `thinking` | 是否开启思考模式（Qwen 系列通过 `enable_thinking` 透传） |
-| `context` | 是否加载历史并生成上下文摘要，默认 `true` |
-| `wiki_score` | Wiki 向量检索阈值 |
-| `chunk_score` | 正文 chunk 向量检索阈值 |
+| `wiki_score` | Wiki 向量检索阈值，默认 `0.5` |
+| `chunk_score` | 正文 chunk 向量检索阈值，默认 `0.5` |
+| `filter_chunk` | `true` 按片段筛选；`false` 按文件筛选并保留该文件本次召回的正文片段，默认 `false` |
+| `recursion_limit` | Agent 图执行步数上限，默认 `32` |
+
+`context`、`extra` 已从问答请求模型移除；历史由 Agent 根据 `session_id` 读取。
 
 ## 文件与知识库
 
@@ -227,21 +238,50 @@ public/files/{file_id}/
 - `remark`：备注
 - `vector`：Milvus collection 名称，必须与配置一致
 
-上传后需调用 `/file/parse` 和 `/file/sync`：
+知识管理支持 PDF、DOCX、XLSX、PPTX、Markdown、TXT、JPG、JPEG、PNG，暂不支持 CSV；上传接口也会拒绝 CSV。页面暂不显示文件大小和存储占用，仍保留上传容量限制。
 
-- `/file/parse`：转换为 HTML 和 Markdown，生成图片、表格等中间产物；
-- `/file/sync`：提取 Wiki，按文本生成父子切片，并写入关系库和 Milvus。
+上传后点击“同步”打开选项弹窗，确认“开始同步”才通过 `POST /task` 创建 `file.sync` 任务；取消不会入队。任务进程在一次执行中完成解析、提取、切片、数据库与向量同步，无需先单独调用解析接口。
 
-`POST /file/sync` 的 `type_` 可指定提取类型，支持字符串或数组：
+弹窗选项：
+
+| 选项 | 默认值 / 说明 |
+| --- | --- |
+| 内容提取模型 `llm` | 配置中的第一个 `llm` 别名，必须选择 |
+| 图片识别模型 `vlm` | 默认不识别图片内容；可选配置中的 `vlm` 别名，如 `deepseek-flash-vlm` |
+| 提取内容 `type_` | 默认 Wiki、正文，可选图片和表格；至少选择一项 |
+| 重新解析 `rebuild` | 默认 `false`，复用已有 HTML；更换图片识别模型时应开启 |
+| 思考模式 `thinking` | 默认 `false` |
+| 温度 `temperature` | 默认 `0.6`，前端允许 `0`—`2` |
+| 父 / 子片段长度 | 默认 `3000` / `300` 字符，必须是正整数 |
+| 重叠长度 `overlap` | 默认 `30` 字符，非负且小于子片段长度 |
+
+模型列表通过带认证的 `GET /file/sync/options` 获取，只返回模型名称、别名和 family，不返回密钥或服务地址。接口返回的默认向量集合为 `kb`。模型别名按配置原样提交。
+
+后台同步任务请求示例（`llm`、`vector` 应替换为当前环境配置值）：
 
 ```json
 {
-  "data": {"file_id": 1001, "split_size": 300, "overlap": 30},
-  "type_": ["file.wiki", "file.text", "file.table"]
+  "data": {
+    "name": "同步：制度文件",
+    "type": "file.sync",
+    "data": {
+      "file_id": 1001,
+      "llm": "deepseek-flash",
+      "vlm": "",
+      "vector": "kb",
+      "rebuild": false,
+      "thinking": false,
+      "temperature": 0.6,
+      "chunk_size": 3000,
+      "split_size": 300,
+      "overlap": 30,
+      "type_": ["file.wiki", "file.text"]
+    }
+  }
 }
 ```
 
-省略或传空时提取全部类型：`file.wiki`、`file.text`、`file.image`、`file.table`。
+直接使用 `SyncFileAgent` 时，`type_` 省略或传空表示全部类型：`file.wiki`、`file.text`、`file.image`、`file.table`。`POST /file/parse` 和 `POST /file/sync` 仍保留，知识管理页面通过任务队列完成同步，已移除独立“重新解析”“同步向量”按钮。
 
 ### PDF 转 HTML 与 Markdown
 
@@ -260,7 +300,7 @@ public/files/{file_id}/
 from pathlib import Path
 from app.shared.file.parser import convert_html_to_markdown_list, convert_pdf_to_html
 
-output = Path("dev/pdf2html_output/parser_test")
+output = Path("tmp/pdf2html_output/parser_test")
 html = convert_pdf_to_html("public/files/0/0.pdf", save_path=output / "0.html")
 paragraphs = convert_html_to_markdown_list(html)
 (output / "0-merged.md").write_text("\n\n".join(paragraphs), encoding="utf-8")
@@ -268,24 +308,7 @@ paragraphs = convert_html_to_markdown_list(html)
 
 PDF 通常不包含明确的自然段标记，段落恢复和跨页衔接依据版面规则判断；复杂排版仍需人工核对。扫描型 PDF 的正文识别需结合 OCR 或 VLM。
 
-### 文档解析开发原型
-
-`dev/parse_file_graph.py` 提供 `ParseFileGraph`，当前作为独立开发原型，尚未替换生产文件同步 Graph：
-
-```text
-read → prepare → parse → wiki → text → image → table
-```
-
-- `prepare`：解析前创建文档同目录的 `media/`、`table/`；`parse` 调用共享文件解析器生成 HTML。
-- `wiki`：按完整段落累积窗口，达到 `WIKI_WINDOW_SIZE = 20000` 字符后提取，末尾不足窗口的内容仍处理；上次 Wiki 作为下次背景，每轮更新 `state.wiki`。
-- `text`：大块按完整段落累积至 `text_big_size`，不截断段落；小块按 `text_small_size` 固定长度切分，相邻小块重叠 30 字符。默认大块 3000、小块 300。
-- `image` / `table`：分别以单个图片或表格所在的 HTML 块为中心，向前、向后各按 `CHUNK_SIZE = 1000` 字符累积完整 HTML 块，逐个提炼名称；字符数按 HTML 字符串计算，首尾不足时取可用内容。结果保存相对 `public/` 的路径及名称。
-
-文本切片保存在 `state.text`，结构为：
-
-```json
-[{"text": "大块正文", "children": [{"text": "小块正文"}]}]
-```
+图片地址统一使用 `/file/{file_id}/media/{name}`，保留服务地址占位符供接口替换，避免 `/media/media/` 和占位符被 URL 拼接截断。重新解析 PDF 时会覆盖同名位图、矢量图输出，防止复用旧图片。原 `dev/` 解析原型已不作为运行入口，生产流程见 `app/agent/file.py`。
 
 ### 父子切片
 
@@ -314,15 +337,15 @@ overlap    = 30
 
 `KbAgent` 的检索流程：
 
-1. `prepare`：结合当前 `session_id` 的历史消息提取问题主旨 `subject`，将“原问题 + 主旨”保存为 `state.query`；同时保留必答项、关键词等辅助信息；
-2. `search`：直接用 `state.query` 生成检索向量，每次检索一页 Wiki（默认 20 条），再检索该页文件的文字、图片和表格片段；命中子块时回溯父块，同一父块去重；
-3. `answer`：基于检索到的 `state.chunks` 流式回答；资料未覆盖的必答项明确说明，没有相关语料时返回固定提示。
+1. `analyze`：读取当前会话历史，区分闲聊和知识问题，生成用于检索的概要 `query`；闲聊直接进入回答节点。
+2. `wiki`：检索 `file.wiki`，使用 `wiki_score` 筛选候选文件；`SUPER` 模式在此阶段不限制 `file_id`。
+3. `search`：只检索 `file.text` 正文，使用 `chunk_score` 和 `nprobe=16`；Wiki 有结果时按这些文件过滤，即使是 `SUPER` 也保留此过滤。Wiki 为空时兜底检索：`SUPER` 不限文件，其他范围使用给定文件列表。命中子块后回溯父块并去重。
+4. `review`：根据原始问题和概要筛选正文，`filter_chunk=true` 按片段筛选，`false` 按文件筛选。表格内容随解析后的正文参与检索。
+5. `answer`：只依据筛选后的资料流式回答；没有相关资料时返回明确提示。
 
-流程：`question → prepare → search → answer`。
+知识问答流程：`analyze → wiki → search → review → answer`。当前 `_check` 实现将文件范围设为 `SUPER`；它表示 Wiki 检索不限文件，并不跳过 Wiki 命中后的范围过滤。
 
-Graph 节点名、SSE 工具消息的 `name` / `tool_call_id`、对话记录中的工具名称统一使用 `prepare`、`search`、`answer`；引用消息统一标识为 `search`。
-
-生产 `KbAgent` 当前只保留知识问答主流程，已删除数据问答路由、SQL 生成与执行、数据回答方法，以及相关提示词、状态字段和查询步数参数。文档内容中的统计问题仍按知识问答检索证据，知识库文件总数等元数据统计暂不提供实时查询。历史数据分支用例保存在 `dev/test_kb_data_query.py.bak`。
+数据问答由独立的 `DbAgent` 处理，聊天服务按 `kb`、`db` 参数选择 Agent。SSE 工具进度使用对应节点名称，引用包含文件下载链接及正文片段。
 
 检索结果中的引用包含：
 
@@ -331,32 +354,26 @@ Graph 节点名、SSE 工具消息的 `name` / `tool_call_id`、对话记录中�
   "file_id": "1001",
   "name": "制度文件.pdf",
   "url": "/file/download?file_id=1001",
-  "chunk_ids": ["2001", "2002"]
+  "chunk_ids": ["2001", "2002"],
+  "chunks": [{"id": "2001", "text": "引用的正文片段"}]
 }
 ```
 
-前端将引用渲染为可点击的下载卡片；回答正文的“## 引用资料”也使用同名下载链接。
+前端将引用渲染为可点击的下载卡片，并提供正文片段查看。
 
 ## 知识库问答
 
-### 会话历史与摘要
+### 会话历史
 
 - 历史只读取 `user` 和 `assistant` 两种角色，`tool`、`reference` 等中间记录不会进入模型上下文；
-- 历史较长时先分块摘要，再合并为 `context_summary`；
-- 结合历史理解指代、提取问题主旨，将“原问题 + 主旨”保存为 `state.query`，由检索节点直接使用；
-- 最新摘要写回 `chat_session.summary`，会话列表可返回该字段。
+- 根据 `session_id` 读取历史，结合上下文理解指代和省略，生成本轮检索概要；
+- 历史回答仅用于理解上下文，不作为本轮事实依据。当前流程不再通过 `context` 参数控制摘要。
 
 ### 回答与引用
 
-- 回答正文不直接出现文件名，统一在末尾“## 引用资料”列出；
-- 引用格式：
-
-```markdown
-1. [《文件名》](/file/download?file_id=1001)
-```
-
-- 前端渲染时补全 `API_BASE`，并替换为下载胶囊样式；
-- 引用侧栏默认关闭，用户点击顶部引用数量按钮后展开。
+- 引用通过独立 SSE 消息返回文件、片段和下载地址；
+- 前端补全相对链接的 `API_BASE`，支持引用侧栏、片段预览和下载；
+- 正常结束需收到 `status=finished` 或 `[DONE]`，流提前断开会显示错误；停止生成会取消请求并释放响应流。
 
 ## 报告管理
 
@@ -371,35 +388,37 @@ Graph 节点名、SSE 工具消息的 `name` / `tool_call_id`、对话记录中�
 报告生成入口在 `app/agent/report.py`（`ReportAgent`），流程：
 
 ```text
-background → plan → research → write → validate → repair → assemble → docx
+background → data → plan → research → write → validate → repair → assemble
 ```
 
-请求参数：
+报告任务由 `POST /task` 创建，任务类型为 `report.generate`，常用任务参数：
 
 - `name`：报告名称
-- `requirements`：内容要求
+- `content`：内容要求
+- `object`、`period`：报告对象与期间
 - `template_id`：模板 ID
 - `llm`：生成模型
 - `thinking`：是否开启思考模式
 - `remark`：备注
 
-生成结果保存为 Markdown 和 DOCX；DOCX 使用 `asset/report/reference.docx` 作为版式基准，并统一表格边框、列宽、表头重复和跨页控制。
+`ReportTask` 调用 Agent、保存 Markdown 正文并导出 DOCX；DOCX 使用 `asset/report/reference.docx` 作为版式基准，并统一表格边框、列宽、表头重复和跨页控制。DOCX 导出由任务执行层完成，不是报告 Agent 的图节点。
 
 前端“报告管理”包含“正文管理”和“模板管理”两个页签，支持创建报告、查看状态、下载 DOCX。
 
-## Skill 资源
+## 运行入口与业务资源
 
-`public/skills` 中保留知识库问答、数据库问答和报告生成的提示词与资源文件，`app/shared/skill` 提供文件加载和资源管理。应用业务执行统一由 `app/agent` 负责。
+应用业务执行统一由 `app/agent` 负责。`public/skills` 保留提示词等资源；旧 Skill 服务、`app/shared/skill` 加载层及 MCP 服务和启动代码已移除。应用和任务分别使用 `run_app.py`、`run_task.py` 启动。
 
 ## 目录结构
 
 ```text
 app/api        FastAPI 路由
+app/agent      LangGraph 业务 Agent（问答、文件同步、报告生成）
 app/service    业务服务（chat / file / report / task / user）
-app/shared     数据库、模型、文件、Skill 通用封装
+app/task       Redis 任务进程、调度、限流和执行适配
+app/shared     数据库、模型、文件和队列通用封装
 app/state      配置与全局状态
 app/store      关系表、Milvus collection、图数据库定义
-dev            文档解析 Graph、PDF 转换原型及回归测试
 public/skills  Skill 资源
 config         配置文件
 web            Vue 3 + Vite 前端
@@ -432,19 +451,24 @@ python test/finance_qa_test.py
 - 详细报告：`doc/共享东分/软件开发/软件开发组知识库知识问答测试报告_20261101.docx`；
 - 去重后的问题明细：`doc/共享东分/软件开发/软件开发组知识库知识问答测试明细_20261101.xlsx`。
 
-PDF 转换与跨页段落回归测试（无需启动服务或调用模型）：
+本地回归测试（测试使用临时文件、测试数据库或 Mock，不调用真实报告生成）：
 
 ```bash
-python -m unittest discover -s dev -p "test_pdf2html.py" -v
+python -B -X utf8 -m unittest discover -s test -p "test_*.py"
+node test/frontend_api_fixed.mjs
+node test/frontend_sync_options.mjs
 ```
 
-覆盖语义 HTML 的文字、表格、图片及无 SVG 输出，以及跨页续段、自然段保留、新章节、首行缩进、空白页和普通 HTML 段落。另可运行 PDF 转 DOCX 回归：
+覆盖 Agent 方法与节点约定、模型参数、任务限流和日志、Wiki 范围与兜底、PDF/DOCX 图片地址及重建、文件和用户接口，以及前端 SSE 取消、任务刷新、同步弹窗参数提交。测试脚本位于本地 `test/`；该目录当前被 Git 忽略，新的检出环境需另行提供测试材料。
+
+真实服务联调脚本：
 
 ```bash
-python -m unittest discover -s dev -p "test_pdf_to_docx.py" -v
+python test/gx_e2e_smoke.py
+node test/frontend_live_fixed.mjs
 ```
 
-最近一次使用 `public/files/0/0.pdf`（15 页）验证时，Markdown 仅衔接 5 处跨页续段，保留章节与其他段落分隔。结果位于 `dev/pdf2html_output/parser_test/0.html`、`0-merged.md`，分页核对记录为同目录的 `paragraph-check.json`。
+联调脚本会连接配置中的真实数据库、Redis 和模型服务，并可能创建测试数据，执行前需检查脚本使用的配置和地址。最近验证记录见 `工作日志.md`，本轮未执行真实报告生成测试。
 
 ## 开发提示
 
