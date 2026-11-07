@@ -60,14 +60,14 @@ export function getSyncOptions() {
   return requestJSON('/file/sync/options')
 }
 
-export function syncFile(fileId, { rebuild = false, chunkSize = 3000 } = {}) {
+export function syncFile(fileId, { rebuild = false, chunkSize = 3000, vlm = 'vlm' } = {}) {
   return requestJSON('/file/sync', {
     method: 'POST',
     body: JSON.stringify({
       data: [{ file_id: Number(fileId) }],
       rebuild: Boolean(rebuild),
       chunk_size: Number(chunkSize) || 3000,
-      image_llm: 'llm',
+      vlm,
     }),
   })
 }

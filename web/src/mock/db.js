@@ -185,11 +185,11 @@ export function tickTasks() {}
 
 /* ---------------- 会话本地缓存 ---------------- */
 
-export function createSession(title = '新的对话', id = 0) {
+export function createSession(title = '新的对话', id = 0, model = 'qwen3_5-122b-a10b-ali') {
   const session = {
     id: Number(id) || 0,
     title,
-    model: 'qwen3_5-122b-a10b-ali',
+    model,
     updatedAt: Date.now(),
     messages: [],
     loaded: true,

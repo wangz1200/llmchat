@@ -24,7 +24,7 @@
 - Milvus
 - Embedding、Reranker、LLM/VLM 服务
 - Pandoc（项目已提供 `script/pandoc`，应用及任务启动入口按 Windows/Linux 设置路径）
-- 文件解析依赖 PyMuPDF（`fitz`）、`python-docx`、`pdf2docx` 等 Python 库；PDF 转 HTML 使用 PyMuPDF 直接解析
+- 文件解析与报告处理依赖 PyMuPDF（`fitz`）、`python-docx` 等 Python 库；PDF 转 HTML 使用 PyMuPDF 直接解析
 - Node.js 20.19+ 或 22.12+（前端）
 
 ### 配置
@@ -137,10 +137,10 @@ npm run dev
 
 当前联调环境远程访问地址为 `http://39.96.81.29:5174`（本地 Vite 监听 `5174`，隧道映射同一端口）。
 
-前端接口地址由 `web/src/api/http.js` 的 `API_BASE` 控制，默认：
+前端接口地址由 `web/.env` 的 `VITE_API_BASE` 配置，默认值如下。
 
 ```text
-http://39.96.81.29:21000
+http://127.0.0.1:21000
 ```
 
 可通过环境变量覆盖：
@@ -150,7 +150,7 @@ http://39.96.81.29:21000
 VITE_API_BASE=http://127.0.0.1:20000
 ```
 
-Vite 开发代理 `/api` 也指向同一后端，可在 `web/vite.config.js` 中调整。
+Vite 开发代理使用 `VITE_API_BASE` 中的完整后台地址。设为 `/api` 时，开发请求通过 Vite 转发到环境变量 `API_PROXY_TARGET` 指定的后台。
 
 生产构建：
 

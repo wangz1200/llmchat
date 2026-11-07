@@ -1,29 +1,36 @@
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-export default defineConfig({
-  plugins: [vue()],
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
-  },
-  server: {
-    host: '0.0.0.0',
-    port: 5174,
-    // 后端联调：/api/* 转发到后端 21000 端口，并去掉 /api 前缀。
-    proxy: {
-      '/api': {
-        target: 'http://39.96.81.29:21000',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, ''),
+const envDir = fileURLToPath(new URL('.', import.meta.url))
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, envDir, ['VITE_API_BASE', 'API_PROXY_TARGET'])
+  const apiBase = env.VITE_API_BASE?.trim() || ''
+  const target = /^https?:\/\//i.test(apiBase) ? apiBase : env.API_PROXY_TARGET?.trim()
+
+  return {
+    plugins: [vue()],
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
     },
-  },
-  build: {
-    outDir: 'dist',
-    sourcemap: false,
-  },
+    server: {
+      host: '0.0.0.0',
+      port: 5174,
+      proxy: target ? {
+        '/api': {
+          target,
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api/, ''),
+        },
+      } : undefined,
+    },
+    build: {
+      outDir: 'dist',
+      sourcemap: false,
+    },
+  }
 })

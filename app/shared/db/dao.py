@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+import os
 import re
 from typing import Iterator
 import sqlalchemy as sa
@@ -274,6 +275,12 @@ class Postgres(DAO):
     def parse_connect_args(self, **kwargs):
         args = dict(kwargs.get("ssl_args", {}) or {})
         args.update(kwargs.get("connect_args", {}) or {})
+        schema = str(kwargs.get("schema") or "").strip()
+        if schema:
+            identifier = '"' + schema.replace('"', '""') + '"'
+            identifier = re.sub(r"([\\\s])", r"\\\1", identifier)
+            options = str(args.get("options", os.getenv("PGOPTIONS")) or "").strip()
+            args["options"] = f"{options} -csearch_path={identifier}".strip()
         return args or None
 
     def insert(
@@ -352,10 +359,6 @@ class Kingbase(Postgres):
         # Kingbase Oracle compatibility mode otherwise converts '' to NULL,
         # which breaks NOT NULL text columns whose application default is ''.
         options.append("-cora_input_emptystr_isnull=off")
-        schema = kwargs.get("schema", "")
-        schema = str(schema or "").strip()
-        if schema:
-            options.append(f"-csearch_path={schema}")
         args["options"] = " ".join(
             option
             for option in options

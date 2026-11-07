@@ -43,10 +43,13 @@ class DAO:
     user: str
     password: str
     name: str
+    schema: str = ""
+    ssl_mode: str = ""
 
     def create(self):
         inst = None
         database_type = self.type.strip().lower()
+        ssl_args = {"sslmode": self.ssl_mode} if self.ssl_mode else {}
         match database_type:
             case "mysql":
                 inst = shared.db.MySQL(
@@ -65,6 +68,8 @@ class DAO:
                     password=self.password,
                     name=self.name,
                     driver=self.driver,
+                    schema=self.schema,
+                    ssl_args=ssl_args,
                 )
             case "kingbase" | "kingbasees":
                 inst = shared.db.Kingbase(
@@ -74,6 +79,8 @@ class DAO:
                     password=self.password,
                     name=self.name,
                     driver=self.driver,
+                    schema=self.schema,
+                    ssl_args=ssl_args,
                 )
             case _:
                 raise ValueError(f"不支持的数据库类型: {self.type!r}")
@@ -290,7 +297,9 @@ class Config:
             port=dao_data["port"],
             user=dao_data["user"],
             password=dao_data["password"],
-            name=dao_data["name"]
+            name=dao_data["name"],
+            schema=str(dao_data.get("schema") or "").strip(),
+            ssl_mode=str(dao_data.get("ssl_mode") or "").strip(),
         )
         vector_data = data["vector"]
         collection_data = vector_data.get("collection") or []

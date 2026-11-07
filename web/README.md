@@ -18,13 +18,13 @@ npm run preview    # 预览构建产物
 
 ## 接口地址与登录
 
-`src/api/http.js` 导出的 `API_BASE` 默认是 `http://39.96.81.29:21000`。本地联调可创建 `web/.env.local`：
+后台地址在 `web/.env` 中通过 `VITE_API_BASE` 配置，默认值为 `http://127.0.0.1:21000`。本地联调可在 `web/.env.local` 中覆盖。
 
 ```dotenv
 VITE_API_BASE=http://127.0.0.1:21000
 ```
 
-使用 GX 环境时改为 `http://127.0.0.1:20000`。也可设置 `VITE_API_BASE=/api` 使用 Vite 开发代理；代理目标在 `vite.config.js` 中配置。修改环境变量后重启 Vite，生产环境需重新构建。
+使用 GX 环境时改为 `http://127.0.0.1:20000`。Vite 开发代理优先使用 `VITE_API_BASE` 中的完整后台地址。若前端设置 `VITE_API_BASE=/api`，代理目标取自 `API_PROXY_TARGET`。修改环境变量后重启 Vite，生产环境需重新构建。
 
 各业务 API 模块直接调用真实接口，不受 `http.js` 中遗留的 `USE_MOCK` 占位开关控制，无需修改该开关接入后端。
 

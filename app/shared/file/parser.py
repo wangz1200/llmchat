@@ -5,24 +5,13 @@ from pathlib import Path
 import re
 import shutil
 from statistics import median
-from tempfile import TemporaryDirectory
 from uuid import uuid4
-import zipfile
 
 import bs4
-import fitz
+import pymupdf as fitz
 import openpyxl
 import pypandoc
-from docx import Document
-from docx.enum.table import WD_ROW_HEIGHT_RULE
-from docx.oxml.ns import qn
-from docx.shared import Inches, Pt
-from docx.table import Table
 from markdownify import MarkdownConverter
-from pdf2docx import Converter
-from pdf2docx.font.Fonts import Fonts
-from pdf2docx.image.ImagesExtractor import ImagesExtractor
-from pdf2docx.page.RawPageFitz import RawPageFitz
 from PIL import Image, ImageOps
 from pptx import Presentation
 
@@ -32,6 +21,23 @@ from app import shared
 IMAGE_FILE = (
     ".jpg", ".jpeg", ".png",
 )
+
+
+def _save_text(
+        text: str,
+        save_path: str | Path | None = None,
+) -> None:
+    if not save_path:
+        return
+    path = Path(save_path)
+    path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+    path.write_text(
+        data=text,
+        encoding="utf-8",
+    )
 
 
 def _pdf_style_number(
@@ -501,6 +507,18 @@ def convert_markdown_to_html(
     return f"<html><body>{''.join(parts)}</body></html>"
 
 
+def _convert_text_file_to_html(
+        file_path: str | Path,
+        save_path: str | Path | None = None,
+        **_,
+) -> str:
+    html = convert_markdown_to_html(
+        markdown=Path(file_path).read_text(encoding="utf-8"),
+    )
+    _save_text(html, save_path)
+    return html
+
+
 def convert_html_to_markdown_list(
         html: str,
         **kwargs,
@@ -551,7 +569,6 @@ def convert_docx_to_html(
     )
     text = pypandoc.convert_file(
         source_file=file_path.absolute().__str__(),
-        # outputfile=save_path.absolute().__str__(),
         to="html",
         extra_args=[
             f"--extract-media={root_dir.absolute().__str__()}",
@@ -565,16 +582,7 @@ def convert_docx_to_html(
         max_tokens=max_tokens,
         image_base_url=image_base_url,
     )
-    if save_path:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        save_path.write_text(
-            text,
-            encoding="utf-8",
-        )
+    _save_text(text, save_path)
     return text
 
 
@@ -598,39 +606,13 @@ def convert_xlsx_to_html(
         filename=file_path.absolute().__str__(),
         data_only=True,
     )
-    file_name = file_path.stem
     root_dir = file_path.resolve().parent
     media_dir = Path(root_dir, "media")
     media_dir.mkdir(
         parents=True,
         exist_ok=True,
     )
-    html_parts = []
-    html_parts.append(f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <title>{file_name}</title>
-        <style>
-            body {{ font-family: Arial, "Microsoft YaHei", sans-serif; }}
-            .sheet {{ margin: 20px auto; max-width: 100%; }}
-            .sheet-title {{ font-size: 20px; font-weight: bold; margin: 20px 0 10px 0; }}
-            table.excel-table {{
-                border-collapse: collapse;
-                margin: 10px 0;
-                width: 100%;
-            }}
-            table.excel-table th,
-            table.excel-table td {{
-                border: 1px solid #ccc;
-                padding: 6px 8px;
-                vertical-align: top;
-            }}
-        </style>
-    </head>
-    <body>
-    """)
+    html_parts = ['<html><head><meta charset="utf-8"></head><body>']
     for sheet_name in wb.sheetnames:
         ws = wb[sheet_name]
         html_parts.append('<div class="sheet">')
@@ -659,16 +641,7 @@ def convert_xlsx_to_html(
         max_tokens=max_tokens,
         image_base_url=image_base_url,
     )
-    if save_path:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        save_path.write_text(
-            text,
-            encoding="utf-8",
-        )
+    _save_text(text, save_path)
     return text
 
 
@@ -766,16 +739,7 @@ def convert_pptx_to_html(
         max_tokens=max_tokens,
         image_base_url=image_base_url,
     )
-    if save_path:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        save_path.write_text(
-            text,
-            encoding="utf-8",
-        )
+    _save_text(text, save_path)
     return text
 
 
@@ -846,189 +810,8 @@ def convert_image_to_html(
     </html>
     """)
     text = "".join(html_parts)
-    if save_path:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        save_path.write_text(
-            text,
-            encoding="utf-8",
-        )
+    _save_text(text, save_path)
     return text
-
-
-def convert_pdf_to_docx(
-        file_path: str | Path,
-        save_path: str | Path | None = None,
-        **kwargs,
-) -> Path:
-    file_path = Path(file_path)
-    if file_path.suffix.lower() != ".pdf":
-        raise Exception("不是pdf文件。")
-    save_path = (
-        Path(save_path)
-        if save_path
-        else file_path.with_suffix(".docx")
-    )
-    save_path.parent.mkdir(parents=True, exist_ok=True)
-    # 扫描型 PDF 没有可提取文字。pdf2docx 在处理这类页面图像时，
-    # 可能按 PDF 坐标系反向写入图片，导致生成的 DOCX 页面倒置。
-    # 直接按页面渲染并写入 DOCX，保留页面的正常视觉方向。
-    pdf = fitz.open(file_path.absolute().__str__())
-    try:
-        scanned = all(not page.get_text("text").strip() for page in pdf)
-        if scanned and len(pdf):
-            document = Document()
-            first_page = pdf[0]
-            page_width = float(first_page.rect.width) / 72
-            page_height = float(first_page.rect.height) / 72
-            for section in document.sections:
-                section.page_width = Inches(page_width)
-                section.page_height = Inches(page_height)
-                section.top_margin = Pt(0)
-                section.bottom_margin = Pt(0)
-                section.left_margin = Pt(0)
-                section.right_margin = Pt(0)
-            with TemporaryDirectory(prefix="llmchat-pdf-") as temp_dir:
-                for index, page in enumerate(pdf):
-                    image_path = Path(temp_dir, f"page-{index + 1}.png")
-                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                    pixmap.save(image_path.__str__())
-                    paragraph = document.add_paragraph()
-                    paragraph.paragraph_format.space_before = Pt(0)
-                    paragraph.paragraph_format.space_after = Pt(0)
-                    paragraph.add_run().add_picture(
-                        image_path.__str__(),
-                        width=Inches(page_width),
-                    )
-                    if index < len(pdf) - 1:
-                        document.add_page_break()
-                document.save(save_path.__str__())
-            return save_path
-    finally:
-        pdf.close()
-    # pdf2docx 会把表格内的矢量图形误判成覆盖整张表格的图片。
-    # 转换前只替换这一类图片：表格线条保留为 Word 表格，Logo 等
-    # 非规则矢量内容仍作为单独图片放回原单元格。
-    def covers_table(image, table):
-        return (
-            (image & table).get_area() >= table.get_area() * 0.9
-            and image.get_area() <= table.get_area() * 1.25
-        )
-
-    class TableAwareRawPage(RawPageFitz):
-        def _preprocess_shapes(self, **settings):
-            shapes, images = super()._preprocess_shapes(**settings)
-            if not images:
-                return shapes, images
-            tables = [
-                table
-                for table in self.page_engine.find_tables().tables
-                if any(
-                    covers_table(fitz.Rect(image["bbox"]), fitz.Rect(table.bbox))
-                    for image in images
-                )
-            ]
-            if not tables:
-                return shapes, images
-
-            paths = self._init_paths(**settings)
-            table_bboxes = [fitz.Rect(table.bbox) for table in tables]
-            restored_images = [
-                image
-                for image in images
-                if not any(
-                    covers_table(fitz.Rect(image["bbox"]), table)
-                    for table in table_bboxes
-                )
-            ]
-            for table in tables:
-                for cell in table.cells:
-                    cell_rect = fitz.Rect(cell) + (-1, -1, 1, 1)
-                    cell_paths = [
-                        path
-                        for path in paths
-                        if not path.is_iso_oriented
-                        and cell_rect.contains(path.bbox)
-                    ]
-                    if not cell_paths:
-                        continue
-                    bbox = fitz.Rect()
-                    for path in cell_paths:
-                        bbox |= path.bbox
-                    restored_images.append(
-                        ImagesExtractor(self.page_engine).clip_page_to_dict(
-                            bbox=bbox,
-                            rm_image=True,
-                            clip_image_res_ratio=settings["clip_image_res_ratio"],
-                        )
-                    )
-            shapes.extend(
-                shape
-                for path in paths
-                if path.is_iso_oriented
-                and any(
-                    (table + (-1, -1, 1, 1)).contains(path.bbox)
-                    for table in table_bboxes
-                )
-                for shape in path.to_shapes()
-            )
-            return shapes, restored_images
-
-    cv = Converter(pdf_file=str(file_path.absolute()))
-    repaired_pages = set()
-    try:
-        settings = cv.default_settings
-        cv.load_pages().parse_document(**settings)
-        fonts = None
-        for page in cv.pages:
-            if not page.float_images:
-                continue
-            source_page = cv.fitz_doc[page.id]
-            tables = source_page.find_tables().tables
-            if not any(
-                    covers_table(image.bbox, fitz.Rect(table.bbox))
-                    for image in page.float_images
-                    for table in tables
-            ):
-                continue
-            if fonts is None:
-                fonts = Fonts.extract(cv.fitz_doc)
-            raw = TableAwareRawPage(source_page)
-            raw.restore(**settings)
-            raw.clean_up(**settings)
-            raw.process_font(fonts)
-            page.float_images.reset(raw.blocks.floating_image_blocks)
-            raw.margin = page.margin = raw.calculate_margin(**settings)
-            page.sections.reset(raw.parse_section(**settings))
-            repaired_pages.add(page.id)
-        cv.parse_pages(**settings).make_docx(str(save_path.absolute()), **settings)
-    finally:
-        cv.close()
-    if repaired_pages:
-        document = Document(save_path)
-        page_id = 0
-        for element in document.element.body:
-            if page_id in repaired_pages:
-                if element.tag == qn("w:tbl"):
-                    # Word 固定行高会裁掉重新排版后的末行文字。
-                    for row in Table(element, document).rows:
-                        row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
-                # pdf2docx 的页坐标浮图不应再受锚点单元格布局影响。
-                for anchor in element.iter(qn("wp:anchor")):
-                    anchor.set("layoutInCell", "0")
-            if element.tag == qn("w:p"):
-                sections = element.xpath("./w:pPr/w:sectPr")
-                if sections:
-                    break_type = sections[0].find(qn("w:type"))
-                    if break_type is None or break_type.get(qn("w:val")) in (
-                            "nextPage", "oddPage", "evenPage",
-                    ):
-                        page_id += 1
-        document.save(save_path)
-    return save_path
 
 
 PDF_HTML_CSS = """
@@ -1110,80 +893,31 @@ def convert_file_to_html(
         **kwargs,
 ) -> str:
     ext = Path(file_path).suffix.lower()
-    html = ""
     match ext:
-        case "md" | ".md" | "markdown" | ".markdown" | "txt" | ".txt":
-            html = convert_markdown_to_html(
-                markdown=Path(file_path).read_text(encoding="utf-8"),
-            )
-            if save_path:
-                save_path = Path(save_path)
-                save_path.parent.mkdir(
-                    parents=True,
-                    exist_ok=True,
-                )
-                save_path.write_text(
-                    html,
-                    encoding="utf-8",
-                )
-        case "docx" | ".docx":
-            html = convert_docx_to_html(
-                file_path=file_path,
-                save_path=save_path,
-                vlm=vlm,
-                prompt=prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                image_base_url=image_base_url,
-                **kwargs,
-            )
-        case "pptx" | ".pptx":
-            html = convert_pptx_to_html(
-                file_path=file_path,
-                save_path=save_path,
-                vlm=vlm,
-                prompt=prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                image_base_url=image_base_url,
-                **kwargs,
-            )
-        case "xlsx" | ".xlsx":
-            html = convert_xlsx_to_html(
-                file_path=file_path,
-                save_path=save_path,
-                vlm=vlm,
-                prompt=prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                image_base_url=image_base_url,
-                **kwargs,
-            )
+        case ".md" | ".markdown" | ".txt":
+            converter = _convert_text_file_to_html
+        case ".docx":
+            converter = convert_docx_to_html
+        case ".pptx":
+            converter = convert_pptx_to_html
+        case ".xlsx":
+            converter = convert_xlsx_to_html
         case ".pdf":
-            html = convert_pdf_to_html(
-                file_path=file_path,
-                save_path=save_path,
-                vlm=vlm,
-                prompt=prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                image_base_url=image_base_url,
-                **kwargs,
-            )
-        case ".jpg" | ".jpeg" | ".png":
-            html = convert_image_to_html(
-                file_path=file_path,
-                save_path=save_path,
-                vlm=vlm,
-                prompt=prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                image_base_url=image_base_url,
-                **kwargs,
-            )
+            converter = convert_pdf_to_html
+        case _ if ext in IMAGE_FILE:
+            converter = convert_image_to_html
         case _:
             raise Exception("未能解析的文件格式")
-    return html
+    return converter(
+        file_path=file_path,
+        save_path=save_path,
+        vlm=vlm,
+        prompt=prompt,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        image_base_url=image_base_url,
+        **kwargs,
+    )
 
 
 def convert_file_to_markdown(
@@ -1210,16 +944,7 @@ def convert_file_to_markdown(
         for md in convert_html_to_markdown_list(html)
         if md
     )
-    if save_path:
-        save_path = Path(save_path)
-        save_path.parent.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        save_path.write_text(
-            markdown,
-            encoding="utf-8",
-        )
+    _save_text(markdown, save_path)
     return markdown
 
 

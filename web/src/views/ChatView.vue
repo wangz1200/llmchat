@@ -11,11 +11,13 @@ import { useToast } from '@/composables/useToast'
 import { API_BASE } from '@/api/http'
 import { createSession, deleteSession as deleteSessionLocal, sessions, touchSession } from '@/mock/db'
 import {
+  DEFAULT_CHAT_MODEL,
   deleteSession as deleteSessionApi,
   listLogs,
   listSessions,
   models,
   newSessionId,
+  resolveModel,
   streamChat,
 } from '@/api/chat'
 import { currentUser } from '@/utils/auth'
@@ -31,7 +33,7 @@ const activeSession = computed(() => sessions.find((item) => item.id === activeI
 const messages = computed(() => activeSession.value?.messages || [])
 
 const input = ref('')
-const model = ref(activeSession.value?.model || 'qwen3_5-122b-a10b-ali')
+const model = ref(resolveModel(activeSession.value?.model))
 const useKb = ref(true)
 const deepThinking = ref(false)
 const wikiScore = ref(0.2)
@@ -191,7 +193,7 @@ async function openSession(session) {
     return
   }
   activeId.value = session.id
-  model.value = session.model || 'qwen3_5-122b-a10b-ali'
+  model.value = resolveModel(session.model)
   sidebarOpen.value = false
   await loadHistory(session)
 }
@@ -203,7 +205,7 @@ async function createRemoteSession() {
   } catch {
     sid = 0
   }
-  const session = createSession('新的对话', sid)
+  const session = createSession('新的对话', sid, DEFAULT_CHAT_MODEL)
   session.loaded = true
   return session
 }
@@ -276,7 +278,7 @@ async function loadSessions() {
     const mapped = rows.map((row) => ({
       id: Number(row.session_id),
       title: String(row.session_name || '新的对话'),
-      model: 'qwen3_5-122b-a10b-ali',
+      model: DEFAULT_CHAT_MODEL,
       updatedAt: Number(row.datetime || 0) * 1000,
       messages: [],
       loaded: false,
@@ -513,7 +515,7 @@ function handleKeydown(event) {
 
 watch(activeId, () => {
   const session = activeSession.value
-  if (session) model.value = session.model || 'qwen3_5-122b-a10b-ali'
+  if (session) model.value = resolveModel(session.model)
   scrollToBottom(true)
 })
 

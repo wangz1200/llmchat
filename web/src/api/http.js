@@ -6,7 +6,7 @@
  */
 export const USE_MOCK = true
 export const API_BASE =
-  import.meta.env.VITE_API_BASE || 'http://39.96.81.29:21000'
+  (import.meta.env.VITE_API_BASE || '').trim().replace(/\/+$/, '')
 
 export async function request(path, options = {}) {
   if (USE_MOCK) {

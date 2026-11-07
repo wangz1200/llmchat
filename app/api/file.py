@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import fastapi as fa
 import httpx
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel, Field
 from starlette.responses import FileResponse
 
 from app import shared
@@ -76,7 +76,8 @@ class FileSyncReq(BaseModel):
     data: FileSyncItem | list[FileSyncItem]
     chunk_size: int = 3000
     vector: str = "kb"
-    image_llm: str = "llm"
+    llm: str = Field(default="llm", validation_alias=AliasChoices("llm", "image_llm"))
+    vlm: str = ""
     type_: str | list[str] | None = None
     rebuild: bool = True
 
@@ -289,7 +290,8 @@ async def sync_file_req(
             rebuild=req.rebuild,
             chunk_size=req.chunk_size,
             vector=req.vector,
-            model=req.image_llm,
+            model=req.llm,
+            vlm=req.vlm,
             type_=req.type_,
         )
         result = agent.run()
