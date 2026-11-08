@@ -24,6 +24,13 @@ const routes = [
     meta: { title: '智能问答', auth: true },
   },
   {
+    path: '/chat/data',
+    name: 'data-chat',
+    component: ChatView,
+    props: { dataMode: true },
+    meta: { title: '数据问答', auth: true },
+  },
+  {
     path: '/admin',
     component: AdminLayout,
     meta: { auth: true },

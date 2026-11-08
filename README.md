@@ -1,12 +1,13 @@
 # 成果报告AI助手（llmchat）
 
-本地化 LLM 应用，面向知识库问答、共享财务问答和报告生成，包含后端服务与 Vue 3 前端。
+本地化 LLM 应用，提供知识库问答、数据问答和报告生成，包含后端服务与 Vue 3 前端。
 
 主要能力：
 
 - FastAPI 主服务，提供 SSE 流式问答、文件、报告、任务和用户接口
 - 基于 LangGraph 的 `KbAgent`、`DbAgent`、`SyncFileAgent` 和 `ReportAgent`
 - 知识库问答：多轮会话、意图分析、Wiki 召回、正文检索、父块回溯和资料筛选
+- 数据问答支持多轮追问、按数据库方言生成只读 SQL 和分页查询
 - 文件上传、解析、Wiki 提取、父子切片和向量同步；同步前可选择模型及处理参数
 - 独立 Redis 任务服务，并行处理文件同步与报告生成，按任务类型实施跨进程全局限流
 - PDF 直接转换为保留页面布局的语义 HTML，支持文字、表格、图片提取和跨页自然段衔接
@@ -181,10 +182,11 @@ Authorization: Bearer <token>
 | --- | --- | --- |
 | Auth | `POST /auth/login` | 登录并获取 Token |
 | Auth | `POST /auth/logout` | 退出登录 |
-| Chat | `POST /chat/chat` | SSE 问答；`kb`、`db` 可分别或同时启用 |
+| Chat | `POST /chat/chat` | SSE 问答，按 `kb` 和 `db` 选择问答模式 |
 | Chat | `GET /chat/session/id` | 创建会话 ID |
 | Chat | `GET /chat/session/list` | 查询会话（含 `session_summary`） |
 | Chat | `GET /chat/log`、`GET /chat/log/list` | 查询聊天日志 |
+| Model | `GET /model/list` | 返回当前可用模型的配置别名 `name`、模型标识 `model`、类型 `type` 和 `family` |
 | File | `POST /file` | 上传文件 |
 | File | `GET /file/list` | 文件列表 |
 | File | `GET /file/chunk?file_id=` | 查询文件片段，支持按类型和父块筛选 |
@@ -209,10 +211,12 @@ Authorization: Bearer <token>
 | --- | --- |
 | `content` | 用户问题 |
 | `session_id` | 会话 ID；为空或新 ID 时自动建会话 |
-| `model` | 模型名称，需在配置中存在 |
-| `kb` | 是否启用知识库问答 |
-| `db` | 是否启用数据库问答 |
+| `model` | 模型配置别名，可从 `GET /model/list` 获取 |
+| `kb` | 默认 `true`，启用时进入知识库问答 |
+| `db` | 设置 `kb: false` 和 `db: true` 进入数据问答，仅限管理员。两项都关闭时进入普通对话 |
 | `thinking` | 是否开启思考模式（Qwen 系列通过 `enable_thinking` 透传） |
+| `max_tokens` | 知识问答和数据问答每次模型调用的输出 token 上限。省略或传 `0` 时使用 Agent 默认值 `32000`，传正整数可覆盖 |
+| `max_page_chars` | 数据问答每页查询结果表格的输入字符上限，须为正整数。API 省略时使用 `50000`，前端默认提交 `8000` |
 | `wiki_score` | Wiki 向量检索阈值，默认 `0.5` |
 | `chunk_score` | 正文 chunk 向量检索阈值，默认 `0.5` |
 | `filter_chunk` | `true` 按片段筛选；`false` 按文件筛选并保留该文件本次召回的正文片段，默认 `false` |
@@ -255,7 +259,7 @@ public/files/{file_id}/
 | 父 / 子片段长度 | 默认 `3000` / `300` 字符，必须是正整数 |
 | 重叠长度 `overlap` | 默认 `30` 字符，非负且小于子片段长度 |
 
-模型列表通过带认证的 `GET /file/sync/options` 获取，只返回模型名称、别名和 family，不返回密钥或服务地址。接口返回的默认向量集合为 `kb`。模型别名按配置原样提交。
+对话模型和文件同步模型通过带认证的 `GET /model/list` 获取。前端按 `type` 区分内容模型 `llm` 和图片模型 `vlm`，提交时使用模型配置别名。文件同步页面使用向量集合 `kb`。
 
 后台同步任务请求示例（`llm`、`vector` 应替换为当前环境配置值）：
 
@@ -337,15 +341,13 @@ overlap    = 30
 
 `KbAgent` 的检索流程：
 
-1. `analyze`：读取当前会话历史，区分闲聊和知识问题，生成用于检索的概要 `query`；闲聊直接进入回答节点。
+1. `analyze` 区分闲聊和知识问题。有会话历史时可补全追问中的指代和省略，否则使用用户原问题检索。闲聊直接进入回答节点。
 2. `wiki`：检索 `file.wiki`，使用 `wiki_score` 筛选候选文件；`SUPER` 模式在此阶段不限制 `file_id`。
 3. `search`：只检索 `file.text` 正文，使用 `chunk_score` 和 `nprobe=16`；Wiki 有结果时按这些文件过滤，即使是 `SUPER` 也保留此过滤。Wiki 为空时兜底检索：`SUPER` 不限文件，其他范围使用给定文件列表。命中子块后回溯父块并去重。
-4. `review`：根据原始问题和概要筛选正文，`filter_chunk=true` 按片段筛选，`false` 按文件筛选。表格内容随解析后的正文参与检索。
+4. `review` 根据原问题及补全后的追问筛选正文。`filter_chunk=true` 按片段筛选，`false` 按文件筛选。表格内容随解析后的正文参与检索。
 5. `answer`：只依据筛选后的资料流式回答；没有相关资料时返回明确提示。
 
 知识问答流程：`analyze → wiki → search → review → answer`。当前 `_check` 实现将文件范围设为 `SUPER`；它表示 Wiki 检索不限文件，并不跳过 Wiki 命中后的范围过滤。
-
-数据问答由独立的 `DbAgent` 处理，聊天服务按 `kb`、`db` 参数选择 Agent。SSE 工具进度使用对应节点名称，引用包含文件下载链接及正文片段。
 
 检索结果中的引用包含：
 
@@ -361,19 +363,25 @@ overlap    = 30
 
 前端将引用渲染为可点击的下载卡片，并提供正文片段查看。
 
-## 知识库问答
+## 问答会话与流式响应
 
 ### 会话历史
 
-- 历史只读取 `user` 和 `assistant` 两种角色，`tool`、`reference` 等中间记录不会进入模型上下文；
-- 根据 `session_id` 读取历史，结合上下文理解指代和省略，生成本轮检索概要；
-- 历史回答仅用于理解上下文，不作为本轮事实依据。当前流程不再通过 `context` 参数控制摘要。
+知识问答和数据问答根据 `session_id` 读取会话历史，只取 `user` 和 `assistant` 的正文。历史用于理解追问中的指代和省略。节点过程、SQL 查询结果、引用和思考内容单独处理，不作为后续轮次的模型历史。
 
 ### 回答与引用
 
 - 引用通过独立 SSE 消息返回文件、片段和下载地址；
 - 前端补全相对链接的 `API_BASE`，支持引用侧栏、片段预览和下载；
 - 正常结束需收到 `status=finished` 或 `[DONE]`，流提前断开会显示错误；停止生成会取消请求并释放响应流。
+
+## 数据问答
+
+管理员可在问答工作台切换到数据问答。`DbAgent` 先判断是否需要查库，再按 `analyze → select → execute → review → answer` 选表、生成并执行 SQL、审阅结果和回答。审阅节点可继续查询。当前数据源在 `DbAgent._check()` 中固定设置，`db` 请求参数用于选择问答模式。
+
+- SQL 按当前数据库方言生成，每次在只读事务中执行一条 `SELECT` 或 `WITH` 查询。
+- 明细查询先用最多 `page_size + 1` 条记录探测规模，再读取指定页。页码从 `1` 开始，`DbAgent` 的 `page_size` 构造参数默认 `200` 行。达到探测上限时报告已确认的行数下限，并标记当前页是否还有下一页。
+- 发给模型的单页结果表格受 `max_page_chars` 限制。精确总数通过聚合查询获取。
 
 ## 报告管理
 

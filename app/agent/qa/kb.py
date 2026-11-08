@@ -26,6 +26,7 @@ from app.service.chat.base import ChatStore
 class KbState(TypedDict, total=False):
 
     question: str
+    retrieval_question: str
     intent: str
     exhaustive: bool
     history: list[dict[str, str]]
@@ -53,12 +54,13 @@ class KbAgent:
 
 - 仅问候、致谢或闲聊时，intent 为 chat。
 - 询问文件、业务事实或需要资料证据时，intent 为 knowledge。寒暄后提出这类问题，或对事实继续追问，也归为 knowledge。
-- 本轮有指代或省略时，可参考 history 判断请求类型。历史回答仅帮助理解问题。
+- 先单独阅读完整的 question。若本轮已给出可独立检索的主题，即使主题与历史相近或范围比上一轮更宽，retrieval_question 也填空字符串。本轮句子之间的承接按本轮原文理解。
+- 只有 question 存在跨轮指代或省略、脱离 history 无法明确要查什么，且 history 能唯一补全时，才填写 retrieval_question。仅补齐缺失信息，保留本轮明确条件。闲聊或指代不明确时填空字符串。
 - 用户明确要求列全或逐一汇总时，exhaustive 为 true。其他情况为 false。
 
 只输出一个 JSON 代码块：
 ```json
-{"intent":"knowledge","exhaustive":false}
+{"intent":"knowledge","exhaustive":false,"retrieval_question":""}
 ```
 """
 
@@ -78,6 +80,7 @@ class KbAgent:
 """ + TECHNICAL_EXPRESSION_PROMPT
 
     REVIEW_RELEVANCE = """
+retrieval_question 非空时，用它理解原问题中的指代和范围。
 采用宽松的候选入选条件。材料与问题中的对象、主题、事项或相关上下文有一定关联，就应保留。背景信息、同义表述、可能相关的线索以及只涉及问题部分条件的材料均可入选。相关性尚不能确定时，优先保留。仅排除明显无关的材料。
 """
 
@@ -131,6 +134,7 @@ class KbAgent:
             recursion_limit: int = 32,
             question: str = "",
             files: str | list[str | int] | None = None,
+            max_tokens: int = 32_000,
     ):
         self.state = state
         self.question = str(question or "").strip()
@@ -150,6 +154,7 @@ class KbAgent:
         self.model = model
         self.thinking = thinking
         self.temperature = temperature
+        self.max_tokens = max_tokens
         self.wiki_score = wiki_score
         self.chunk_score = chunk_score
         self.max_chars = max_chars
@@ -253,6 +258,7 @@ class KbAgent:
             model: str = "default",
             thinking: bool = False,
             temperature: float = 0.6,
+            max_tokens: int = 32_000,
     ):
         lm = self.state.lm[model]
         config = (
@@ -264,6 +270,7 @@ class KbAgent:
         model = getattr(lm, f"to_{family}")(
             thinking=thinking,
             temperature=temperature,
+            max_tokens=max_tokens,
         )
         return model
 
@@ -279,6 +286,7 @@ class KbAgent:
             model=model,
             thinking=thinking,
             temperature=temperature,
+            max_tokens=self.max_tokens,
         )
         for attempt in range(3):
             result = model.invoke(
@@ -360,9 +368,12 @@ class KbAgent:
     def _history(
             self,
     ) -> list[dict[str, str]]:
+        if not self.session_id:
+            return []
         try:
             rows = self.store.query_chat_log_from_dao(
                 session_id=self.session_id,
+                user_id=self.user_id,
                 roles=["user", "assistant"],
             )
         except Exception as ex:
@@ -430,11 +441,16 @@ class KbAgent:
             thinking=False,
             temperature=0.6,
         )
+        retrieval_question = ""
         if data["intent"] == "knowledge":
             await asyncio.to_thread(self._check)
+            completed = data.get("retrieval_question")
+            if state.get("history") and isinstance(completed, str):
+                retrieval_question = completed.strip()
         return {
             "intent": data["intent"],
             "exhaustive": data["intent"] == "knowledge" and data.get("exhaustive") is True,
+            "retrieval_question": retrieval_question,
         }
 
     async def _wiki(
@@ -455,7 +471,7 @@ class KbAgent:
             }
         embedding = await asyncio.to_thread(
             self._embed_query,
-            state["question"],
+            state.get("retrieval_question") or state["question"],
         )
         wiki = {}
         page_no = 0
@@ -524,7 +540,7 @@ class KbAgent:
             filter_ += f" and file_id in [{','.join(str(id_) for id_ in file_id)}]"
         embedding = await asyncio.to_thread(
             self._embed_query,
-            state["question"],
+            state.get("retrieval_question") or state["question"],
         )
         rows = await asyncio.to_thread(
             self.state.vector.search,
@@ -603,6 +619,7 @@ class KbAgent:
                 json.dumps(
                     {
                         "question": state["question"],
+                        "retrieval_question": state.get("retrieval_question", ""),
                         "material": page,
                     },
                     ensure_ascii=False,
@@ -684,6 +701,7 @@ class KbAgent:
             model=self.model,
             thinking=self.thinking,
             temperature=self.temperature,
+            max_tokens=self.max_tokens,
         )
         answer_parts = []
         system = self.CHAT_PROMPT if is_chat else self.ANSWER_PROMPT

@@ -37,7 +37,8 @@ VITE_API_BASE=http://127.0.0.1:21000
 | 路由 | 页面 | 当前功能 |
 | --- | --- | --- |
 | `#/login` | 登录 | 真实账号登录及跳转 |
-| `#/chat` | 智能问答 | 会话历史、流式回答、思考内容、检索参数、引用片段、下载、停止生成 |
+| `#/chat` | 知识问答 | 会话历史、流式回答、思考内容、检索参数、引用片段、下载、停止生成 |
+| `#/chat/data` | 数据问答 | 与知识问答切换、查询及多轮追问、设置每页字符上限。查询仅限管理员 |
 | `#/admin/overview` | 概览 | 用户、知识、任务与会话数据概览 |
 | `#/admin/users` | 用户管理 | 搜索、分页、新建、编辑、重置密码、删除 |
 | `#/admin/knowledge` | 知识管理 | 上传、同步选项、Wiki 摘要、正文片段预览、原文件下载、删除 |
@@ -50,7 +51,7 @@ VITE_API_BASE=http://127.0.0.1:21000
 
 支持上传 PDF、DOCX、XLSX、PPTX、Markdown、TXT、JPG、JPEG、PNG，暂不支持 CSV。点击“同步”先打开选项，确认后创建 `file.sync` 任务；取消不会创建任务。
 
-- 内容提取模型、图片识别模型：调用 `GET /file/sync/options` 获取当前服务配置，按配置别名提交。图片识别默认关闭，海外开发配置可选 `deepseek-flash-vlm`。
+- 内容提取模型和图片识别模型通过 `GET /model/list` 获取，按 `llm` 和 `vlm` 类型筛选，提交时使用模型配置别名。图片识别默认关闭，海外开发配置可选 `deepseek-flash-vlm`。
 - 提取内容：Wiki、正文、图片、表格，默认选择 Wiki 和正文，至少选一项。
 - 重新解析：默认关闭，复用已有 HTML；更换图片模型时开启。
 - 高级选项：思考模式默认关闭，温度默认 `0.6`，父片段 `3000`、子片段 `300`、重叠 `30` 字符。
@@ -62,7 +63,8 @@ VITE_API_BASE=http://127.0.0.1:21000
 
 - 文件列表字段含 `file_wiki`，摘要直接使用数据库中的已有内容；下载通过 `GET /file/download?file_id=`。
 - 任务类型为 `file.sync`、`report.generate`，状态为 `waitting`、`running`、`finished`、`error`；刷新时同步更新当前任务及日志，并继续获取超过单页上限的记录。
-- 问答传递 `wiki_score`、`chunk_score`、`filter_chunk` 和 `thinking` 等参数。`filter_chunk=false` 按文件筛选资料，`true` 按片段筛选。
+- 问答通过 `GET /model/list` 获取可用的 `llm` 模型。知识问答可设置 `wiki_score`、`chunk_score`、`filter_chunk` 和思考模式。`filter_chunk=false` 按文件筛选资料，`true` 按片段筛选。
+- 数据问答提交 `kb: false`、`db: true` 和 `max_page_chars`。每页字符上限默认 `8000`，可在问答选项里改为其他正整数。两种问答默认使用后端的 `32000` 输出 token 上限，接口调用方可通过 `max_tokens` 覆盖。
 - SSE 支持 `assistant`、`tool`、`reference` 消息；收到完成帧或 `[DONE]` 才按成功结束。提前断流、显式错误会显示失败，停止生成会取消请求并释放响应流。
 - 用户编辑可清空备注；未提交密码时保留原密码。
 - Redis 队列与数据库审计字段保持 `created_by`、`created_at`；部分查询接口使用 `user_id`、`datetime` 别名，页面按接口映射。
@@ -77,7 +79,7 @@ web/
     ├── main.js
     ├── App.vue             # 路由出口和全局 Toast
     ├── router/index.js     # 路由和登录守卫
-    ├── api/                # auth、chat、file、report、task、user 请求
+    ├── api/                # auth、chat、file、model、report、task、user 请求
     ├── mock/db.js          # 共享缓存、枚举和统计
     ├── layouts/AdminLayout.vue
     ├── views/

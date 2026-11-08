@@ -22,6 +22,10 @@ import { currentUser } from '@/utils/auth'
 import { formatTime, truncate } from '@/utils/format'
 import { plainText, renderMarkdown } from '@/utils/markdown'
 
+const props = defineProps({
+  dataMode: { type: Boolean, default: false },
+})
+
 const router = useRouter()
 const toast = useToast()
 const user = currentUser()
@@ -39,6 +43,7 @@ const useKb = ref(true)
 const deepThinking = ref(false)
 const wikiScore = ref(0.2)
 const chunkScore = ref(0.55)
+const maxPageChars = ref(8000)
 const filterChunk = ref(false)
 const streaming = ref(false)
 const signal = ref(null)
@@ -52,13 +57,22 @@ const confirmOpen = ref(false)
 
 const toolLabels = {
   prepare: '分析问题意图',
+  analyze: '分析问题意图',
   wiki: '检索 Wiki',
   search: '检索知识库',
+  catalog: '读取数据表目录',
+  select: '确定查询范围',
+  execute: '执行数据查询',
+  review: '审阅结果',
   answer: '生成回答',
 }
 
 const hasMessages = computed(() => messages.value.length > 0)
-const canSend = computed(() => input.value.trim().length > 0 && Boolean(model.value) && !streaming.value)
+const validPageChars = computed(() => Number.isSafeInteger(maxPageChars.value) && maxPageChars.value > 0)
+const canSend = computed(() =>
+  input.value.trim().length > 0 && Boolean(model.value) && !streaming.value &&
+  (!props.dataMode || validPageChars.value),
+)
 const lastAssistantId = computed(() => {
   const last = [...messages.value].reverse().find((item) => item.role === 'assistant')
   return last?.id || ''
@@ -80,6 +94,13 @@ function openReference(item) {
 function closeReference() {
   referenceOpen.value = false
   selectedReference.value = null
+}
+
+function switchMode(dataMode) {
+  if (streaming.value || dataMode === props.dataMode) return
+  closeReference()
+  refsOpen.value = false
+  router.push({ name: dataMode ? 'data-chat' : 'chat' })
 }
 
 function refHref(ref) {
@@ -397,7 +418,8 @@ function applyEvent(event, reply) {
 async function sendMessage(override, options = {}) {
   const content = String(override ?? input.value).trim()
   const selectedModel = model.value
-  if (!content || !selectedModel || streaming.value) return
+  const dataMode = props.dataMode
+  if (!content || !selectedModel || streaming.value || (dataMode && !validPageChars.value)) return
 
   let session = activeSession.value
   if (!session) {
@@ -445,6 +467,8 @@ async function sendMessage(override, options = {}) {
       prompt: content,
       model: selectedModel,
       useKb: useKb.value,
+      useDb: dataMode,
+      maxPageChars: maxPageChars.value,
       deepThinking: deepThinking.value,
       wikiScore: wikiScore.value,
       chunkScore: chunkScore.value,
@@ -491,7 +515,7 @@ function stopGenerating() {
 }
 
 function regenerate() {
-  if (streaming.value || !model.value) return
+  if (streaming.value || !model.value || (props.dataMode && !validPageChars.value)) return
   const list = messages.value
   const lastIndex = list.length - 1
   const last = list[lastIndex]
@@ -643,27 +667,47 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-        <button
-          v-if="refs.length"
-          class="icon-btn refs-toggle"
-          type="button"
-          :title="refsOpen ? '收起引用' : '查看引用'"
-          @click="refsOpen = !refsOpen"
-        >
-          <AppIcon name="link" :size="15" />
-          <span class="refs-count">{{ refs.length }}</span>
-        </button>
+        <div class="chat-top-actions">
+          <nav class="chat-modes" aria-label="问答模式">
+            <button
+              class="opt-chip"
+              :class="{ active: !dataMode }"
+              type="button"
+              :aria-pressed="!dataMode"
+              :disabled="streaming"
+              @click="switchMode(false)"
+            >知识问答</button>
+            <button
+              class="opt-chip"
+              :class="{ active: dataMode }"
+              type="button"
+              :aria-pressed="dataMode"
+              :disabled="streaming"
+              @click="switchMode(true)"
+            >数据问答</button>
+          </nav>
+          <button
+            v-if="!dataMode && refs.length"
+            class="icon-btn refs-toggle"
+            type="button"
+            :title="refsOpen ? '收起引用' : '查看引用'"
+            @click="refsOpen = !refsOpen"
+          >
+            <AppIcon name="link" :size="15" />
+            <span class="refs-count">{{ refs.length }}</span>
+          </button>
+        </div>
       </header>
 
       <div ref="listRef" class="chat-scroll" :class="{ empty: !hasMessages }">
         <div v-if="!hasMessages" class="welcome">
           <div class="welcome-mark">
-            <AppIcon name="sparkles" :size="26" />
+            <AppIcon :name="dataMode ? 'database' : 'sparkles'" :size="26" />
           </div>
-          <p class="welcome-kicker">KNOWLEDGE ASSISTANT</p>
-          <h2>今天想从知识库里了解什么？</h2>
+          <p class="welcome-kicker">{{ dataMode ? 'DATA ASSISTANT' : 'KNOWLEDGE ASSISTANT' }}</p>
+          <h2>{{ dataMode ? '你想查询什么数据？' : '今天想从知识库里了解什么？' }}</h2>
           <p class="welcome-desc">
-            基于知识库文档内容回答问题，展示检索片段与引用来源。
+            {{ dataMode ? '可以查询、筛选和汇总当前数据库中的数据。' : '基于知识库文档内容回答问题，展示检索片段与引用来源。' }}
           </p>
         </div>
 
@@ -808,6 +852,7 @@ onBeforeUnmount(() => {
                   </select>
                 </label>
                 <button
+                  v-if="!dataMode"
                   class="opt-chip"
                   :class="{ active: useKb }"
                   type="button"
@@ -828,6 +873,7 @@ onBeforeUnmount(() => {
                   深度思考
                 </button>
                 <button
+                  v-if="!dataMode"
                   class="opt-chip"
                   :class="{ active: filterChunk }"
                   type="button"
@@ -839,7 +885,7 @@ onBeforeUnmount(() => {
                   片段筛选
                 </button>
               </div>
-              <div class="opt-ranges">
+              <div v-if="!dataMode" class="opt-ranges">
                 <label class="opt-range" title="Wiki 文件检索相似度阈值">
                   Wiki
                   <input v-model.number="wikiScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
@@ -851,6 +897,18 @@ onBeforeUnmount(() => {
                   <span class="mono">{{ Number(chunkScore).toFixed(2) }}</span>
                 </label>
               </div>
+              <label v-else class="opt-range" title="每页传给模型的表格正文字符上限">
+                每页字符上限
+                <input
+                  v-model.number="maxPageChars"
+                  class="input mono"
+                  type="number"
+                  min="1"
+                  step="1"
+                  :disabled="streaming"
+                  :aria-invalid="!validPageChars"
+                />
+              </label>
             </div>
 
             <div class="composer-send">
@@ -869,11 +927,12 @@ onBeforeUnmount(() => {
           {{ modelsError }}
           <button class="btn btn-ghost btn-sm" type="button" @click="loadChatModels">重试</button>
         </p>
-        <p v-else class="composer-tip">可提问知识库文档内容，引用来源见右侧面板。</p>
+        <p v-else-if="dataMode && !validPageChars" class="composer-tip" role="alert">每页字符上限须为正整数。</p>
+        <p v-else class="composer-tip">{{ dataMode ? '描述要查询的数据、筛选条件和统计口径。' : '可提问知识库文档内容，引用来源见右侧面板。' }}</p>
       </footer>
     </section>
 
-    <aside v-if="refsOpen && refs.length" class="chat-refs">
+    <aside v-if="!dataMode && refsOpen && refs.length" class="chat-refs">
       <header class="chat-refs-head">
         <div>
           <p class="chat-refs-title">引用来源</p>
@@ -1207,8 +1266,20 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
+.chat-top-actions,
+.chat-modes {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
 .chat-menu {
   display: none;
+}
+
+.chat-title {
+  min-width: 0;
 }
 
 .chat-title h1 {
@@ -1954,6 +2025,12 @@ onBeforeUnmount(() => {
 .opt-range input[type='range'] {
   width: 66px;
   accent-color: var(--teal-500);
+}
+
+.opt-range input[type='number'] {
+  width: 88px;
+  height: 26px;
+  padding: 0 6px;
 }
 
 .opt-range .mono {

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 
 class ChatService:
-    """对话入口：知识库问答走 KbAgent，普通聊天直连模型。"""
+    """对话入口，按请求选择知识问答、数据问答或普通对话。"""
 
     def __init__(
             self,
@@ -214,12 +214,14 @@ class ChatService:
             max_tokens: int = 0,
             recursion_limit: int = 32,
             thinking: bool = True,
+            max_page_chars: int | None = None,
     ):
         if self.state is None:
             raise RuntimeError("ChatService 尚未初始化")
         content = str(content or "").strip()
         if not content:
             raise ValueError("内容不能为空")
+        qa_options = {"max_tokens": max_tokens} if max_tokens else {}
         if kb:
             from app.agent.qa.kb import KbAgent
             self.kb_chat = KbAgent(
@@ -234,8 +236,27 @@ class ChatService:
                 chunk_score=chunk_score,
                 filter_chunk=filter_chunk,
                 recursion_limit=recursion_limit,
+                **qa_options,
             )
             async for message in self.kb_chat.chat():
+                yield message
+            return
+        if db:
+            from app.agent.qa.db import DbAgent
+            if max_page_chars is not None:
+                qa_options["max_page_chars"] = max_page_chars
+            agent = DbAgent(
+                state=self.state,
+                db=None,
+                question=content,
+                session_id=session_id,
+                user_id=user_id,
+                model=llm,
+                thinking=thinking,
+                recursion_limit=recursion_limit,
+                **qa_options,
+            )
+            async for message in agent.chat():
                 yield message
             return
         async for message in self._chat_plain(

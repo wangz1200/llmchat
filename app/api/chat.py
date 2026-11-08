@@ -3,10 +3,12 @@ from __future__ import annotations
 import fastapi as fa
 from pydantic import BaseModel, Field
 from sse_starlette import EventSourceResponse
+from starlette.concurrency import run_in_threadpool
 
 from app import shared
 from app.api.base import Result
 from app.service.chat import chat as chat_service
+from app.service.user import user as user_service
 
 
 STREAM_HEADERS = {
@@ -29,6 +31,7 @@ class ChatReq(BaseModel):
     thinking: bool = False
     kb: str | int | bool | None = True
     db: str | int | list[str | int] | bool | None = None
+    max_page_chars: int | None = Field(default=None, ge=1)
     wiki_score: float = Field(default=0.5, ge=0, le=1)
     chunk_score: float = Field(default=0.5, ge=0, le=1)
     filter_chunk: bool = False
@@ -194,12 +197,20 @@ async def chat_req(
             status_code=fa.status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="问答内容不能为空",
         )
+    user_id = _user_id(r)
+    if req.db and not req.kb:
+        users = await run_in_threadpool(user_service.store.query_user_from_dao, user_id=user_id)
+        if not any(row["user_type"] == "admin" for row in users):
+            raise fa.HTTPException(
+                status_code=fa.status.HTTP_403_FORBIDDEN,
+                detail="数据问答仅对管理员开放",
+            )
     session_id = _normalize_session_id(req.session_id) or shared.sid.new()
     return EventSourceResponse(
         chat_service.chat(
             content=content,
             session_id=session_id,
-            user_id=_user_id(r),
+            user_id=user_id,
             authorization=_request_authorization(r),
             llm=req.model,
             max_tokens=req.max_tokens,
@@ -207,6 +218,7 @@ async def chat_req(
             thinking=req.thinking,
             kb=req.kb,
             db=req.db,
+            max_page_chars=req.max_page_chars,
             wiki_score=req.wiki_score,
             chunk_score=req.chunk_score,
             filter_chunk=req.filter_chunk,
