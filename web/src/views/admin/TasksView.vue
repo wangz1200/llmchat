@@ -18,6 +18,7 @@ import {
   taskStats,
   tasks,
 } from '@/mock/db'
+import { listModels } from '@/api/model'
 import {
   createTask as createTaskApi,
   deleteTask as deleteTaskApi,
@@ -245,11 +246,16 @@ function prettyData(data) {
 
 const formOpen = ref(false)
 const saving = ref(false)
+const syncModels = ref([])
+const syncModelsLoading = ref(false)
+const syncModelsError = ref('')
+const llmModels = computed(() => syncModels.value.filter(item => item.type === 'llm'))
+const vlmModels = computed(() => syncModels.value.filter(item => item.type === 'vlm'))
+let syncModelsRequestId = 0
+
 function defaultTaskData(taskType) {
   return prettyData(taskType === 'file.sync' ? {
     file_id: '',
-    llm: 'qwen3_5-122b-a10b-ali',
-    vlm: 'qwen3_5-122b-a10b-ali-vlm',
     vector: 'kb',
     rebuild: false,
     chunk_size: 3000,
@@ -259,7 +265,7 @@ function defaultTaskData(taskType) {
   } : {})
 }
 
-const form = reactive({ name: '', type: 'file.sync', remark: '', data: defaultTaskData('file.sync') })
+const form = reactive({ name: '', type: 'file.sync', remark: '', llm: '', vlm: '', data: defaultTaskData('file.sync') })
 const error = ref('')
 
 watch(() => form.type, (taskType) => {
@@ -267,15 +273,39 @@ watch(() => form.type, (taskType) => {
   error.value = ''
 })
 
+async function loadSyncModels() {
+  const requestId = ++syncModelsRequestId
+  syncModelsLoading.value = true
+  syncModelsError.value = ''
+  try {
+    const models = await listModels()
+    if (requestId !== syncModelsRequestId || !formOpen.value) return
+    syncModels.value = models
+    form.llm = llmModels.value[0]?.name || ''
+    form.vlm = vlmModels.value[0]?.name || ''
+    if (!form.llm) syncModelsError.value = '当前服务未配置内容提取模型'
+  } catch (error) {
+    if (requestId === syncModelsRequestId && formOpen.value) {
+      syncModelsError.value = error.message || '模型列表加载失败'
+    }
+  } finally {
+    if (requestId === syncModelsRequestId) syncModelsLoading.value = false
+  }
+}
+
 function openCreate() {
   Object.assign(form, {
     name: '',
     type: 'file.sync',
     remark: '',
+    llm: '',
+    vlm: '',
     data: defaultTaskData('file.sync'),
   })
   error.value = ''
+  syncModels.value = []
   formOpen.value = true
+  loadSyncModels()
 }
 
 async function save() {
@@ -300,10 +330,13 @@ async function save() {
       error.value = '请在任务参数中填写有效的 file_id，可填写单个文件 ID 或 ID 数组'
       return
     }
-    if (typeof data.llm !== 'string' || !data.llm.trim()) {
-      error.value = '请在任务参数中填写 llm 模型名称'
+    if (syncModelsLoading.value || syncModelsError.value) return
+    if (!llmModels.value.some(item => item.name === form.llm)) {
+      error.value = '请选择内容提取模型'
       return
     }
+    data.llm = form.llm
+    data.vlm = form.vlm
   }
   error.value = ''
   saving.value = true
@@ -565,16 +598,40 @@ async function save() {
           </div>
         </div>
 
+        <template v-if="form.type === 'file.sync'">
+          <p v-if="syncModelsLoading" class="field-hint" role="status">正在读取模型列表…</p>
+          <div v-if="syncModelsError" role="alert">
+            <span class="field-error">{{ syncModelsError }}</span>
+            <button class="btn btn-ghost btn-sm" type="button" @click="loadSyncModels">重试</button>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-label" for="task-llm">内容提取模型<span class="req">*</span></label>
+              <select id="task-llm" v-model="form.llm" class="select" :disabled="syncModelsLoading || saving">
+                <option value="" disabled>请选择模型</option>
+                <option v-for="item in llmModels" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="task-vlm">图片识别模型</label>
+              <select id="task-vlm" v-model="form.vlm" class="select" :disabled="syncModelsLoading || saving">
+                <option value="">不使用</option>
+                <option v-for="item in vlmModels" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
+              </select>
+            </div>
+          </div>
+        </template>
+
         <div class="field">
           <label class="field-label" for="task-data">任务参数（JSON）</label>
           <textarea id="task-data" v-model="form.data" class="textarea mono" rows="6" spellcheck="false"></textarea>
-          <span class="field-hint">{{ form.type === 'file.sync' ? '填写已上传文档的 file_id；文件同步任务会完成解析、切片与知识同步。' : '不同类型任务需要的字段不同，参数会原样提交给执行器。' }}</span>
+          <span class="field-hint">{{ form.type === 'file.sync' ? '填写已上传文档的 file_id，模型以上方选项为准。' : '不同类型任务需要的字段不同，参数会原样提交给执行器。' }}</span>
         </div>
       </div>
 
       <template #footer="{ close }">
         <button class="btn btn-ghost" type="button" :disabled="saving" @click="close">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="saving" @click="save">
+        <button class="btn btn-primary" type="button" :disabled="saving || (form.type === 'file.sync' && (syncModelsLoading || Boolean(syncModelsError)))" @click="save">
           {{ saving ? '创建中…' : '创建任务' }}
         </button>
       </template>

@@ -3,10 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as time_type, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import TypedDict
+from sys import maxsize
+from typing import Literal, TypedDict
 
 import sqlalchemy as sa
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import Command
 
 from app.shared.db.dao import DAO
 from app.state import State
@@ -62,11 +65,33 @@ class _Node:
     mark: datetime | None = None
 
 
+@dataclass
+class _Scan:
+
+    node: _Node
+    depth: int
+    cursor: datetime
+    pool: Decimal = Decimal(0)
+    spent: Decimal = Decimal(0)
+    seen: set[str] = field(default_factory=set)
+
+
+class _TraceContext(TypedDict):
+
+    dao: DAO
+    schema: str | None
+
+
 class BankFlowTraceState(TypedDict, total=False):
 
     trace: _Trace
     initial: dict | None
     incoming: dict | None
+    root: _Node
+    scan: _Scan
+    pending: list[tuple[_Node, int]]
+    rows: list[dict]
+    window_end: datetime
     paths: list[dict]
     result: dict
 
@@ -104,13 +129,14 @@ class BankFlowTraceAgent:
             amount: str | int | float | None = None,
             transaction_date: str | None = None,
             source: dict | None = None,
-            recursion_limit: int = 32,
+            recursion_limit: int | None = None,
     ):
         self.state = state
         self.db = db
         self.table = table
         self.source = dict(source) if source is not None else None
-        self.recursion_limit = recursion_limit
+        # 默认由 max_hops 和 max_states 控制追踪规模。
+        self.recursion_limit = maxsize if recursion_limit is None else recursion_limit
         local = self._text(local_account or customer_account)
         counterparty = self._text(counterparty_account)
         if not local or not counterparty:
@@ -438,81 +464,6 @@ class BankFlowTraceAgent:
         ]
         return self._select(trace, conditions, params)
 
-    def _trace_node(self, trace: _Trace, node: _Node, depth: int) -> None:
-        """步骤3~6：资金池预检查 -> 窗口扫描 -> 递归已纳入的转出。"""
-        incoming = node.incoming
-        account = incoming["receiver"]
-        seed = incoming["amount"]
-        limit = seed
-        pool = incoming["balance"] or Decimal(0)
-        if pool >= seed * self.pool_multiplier:
-            node.reason = REASON_POOL
-            node.mark = incoming["ts"]
-            return
-        if depth >= self.max_hops:
-            node.reason = REASON_MAX_HOPS
-            return
-
-        seen = {incoming["id"]}
-        cursor = incoming["ts"]
-        spent = Decimal(0)
-        while True:
-            if trace.states >= self.max_states:
-                node.reason = REASON_MAX_STATES
-                trace.limited = True
-                for child in node.transfers:
-                    child.reason = REASON_MAX_STATES
-                return
-            trace.states += 1
-            end = cursor + timedelta(days=self.window_days)
-            rows = self._window_rows(trace, account, cursor, end)
-            if not rows:
-                node.reason = REASON_NO_MORE
-                break
-            stopped = False
-            for raw in rows:
-                row = self._normalize(raw, account)
-                if row is None or row["id"] in seen or row["ts"] < cursor:
-                    continue
-                seen.add(row["id"])
-                if row["outgoing"]:
-                    # 步骤5：转出先纳入追踪结果，累计超过金额上限的 1.2 倍即终止。
-                    node.transfers.append(_Node(row))
-                    spent += row["amount"]
-                    if spent > limit * Decimal("1.2"):
-                        node.reason = REASON_OUT_LIMIT
-                        node.mark = row["ts"]
-                        stopped = True
-                        break
-                else:
-                    # 步骤5：入账先判断资金池膨胀，未达上限才累加资金池金额。
-                    pool += row["amount"]
-                    if pool >= seed * self.pool_multiplier:
-                        node.reason = REASON_POOL
-                        node.mark = row["ts"]
-                        stopped = True
-                        break
-            cursor = end
-            if stopped:
-                break
-
-        # 步骤6：对已纳入的转出逐笔重新定位入账并继续追踪。
-        for child in node.transfers:
-            transfer = child.transfer
-            child.incoming = self._locate(
-                trace,
-                transfer["receiver"],
-                transfer["amount"],
-                transfer["ts"].date(),
-                transfer["ts"].time(),
-                skip=transfer["id"],
-                fallback=transfer,
-            )
-            if child.incoming is None:
-                child.reason = REASON_NO_MORE
-                continue
-            self._trace_node(trace, child, depth + 1)
-
     def _locate(
             self,
             trace: _Trace,
@@ -667,35 +618,131 @@ class BankFlowTraceAgent:
             "max_hops": self.max_hops,
         }
 
-    def _source_transaction(self, state: BankFlowTraceState) -> dict:
+    def _prepare_trace(
+            self,
+            state: BankFlowTraceState,
+            runtime: Runtime[_TraceContext],
+    ) -> dict:
+        dao = runtime.context["dao"]
+        reference, mapping = self._inspect_table(
+            dao, {"schema": runtime.context["schema"]}, self.table,
+        )
+        quote = dao.client.dialect.identifier_preparer.quote
+        return {"trace": _Trace(
+            dao=dao,
+            reference=reference,
+            mapping=mapping,
+            columns=self._selected_columns(mapping, quote),
+            refs=self._refs(quote, mapping),
+        )}
+
+    def _source_transaction(self, state: BankFlowTraceState) -> Command[Literal["locate", "finish"]]:
         initial = self._pick(self._initial_rows(state["trace"]), self.local, self.clock)
-        return {"initial": initial}
+        if initial is None:
+            return Command(update={"initial": None}, goto="finish")
+        root = _Node(initial)
+        return Command(
+            update={
+                "initial": initial,
+                "root": root,
+                "scan": _Scan(root, 1, initial["ts"]),
+                "pending": [],
+            },
+            goto="locate",
+        )
 
-    def _source_route(self, state: BankFlowTraceState) -> str:
-        return "locate" if state["initial"] else "finish"
-
-    def _incoming_transaction(self, state: BankFlowTraceState) -> dict:
-        initial = state["initial"]
+    def _incoming_transaction(self, state: BankFlowTraceState) -> Command[Literal["pool", "expand", "finish"]]:
+        scan = state["scan"]
+        transfer = scan.node.transfer
         incoming = self._locate(
             state["trace"],
-            initial["receiver"],
-            initial["amount"],
-            initial["ts"].date(),
-            initial["ts"].time(),
-            skip=initial["id"],
+            transfer["receiver"],
+            transfer["amount"],
+            transfer["ts"].date(),
+            transfer["ts"].time(),
+            skip=transfer["id"],
+            fallback=transfer if scan.depth > 1 else None,
         )
-        return {"incoming": incoming}
+        scan.node.incoming = incoming
+        if incoming is None:
+            return Command(update={"incoming": None}, goto="finish" if scan.depth == 1 else "expand")
+        return Command(update={"incoming": incoming}, goto="pool")
 
-    def _incoming_route(self, state: BankFlowTraceState) -> str:
-        return "follow" if state["incoming"] else "finish"
-
-    def _trace_paths(self, state: BankFlowTraceState) -> dict:
-        initial = state["initial"]
+    def _check_pool(self, state: BankFlowTraceState) -> Command[Literal["window", "expand"]]:
+        scan = state["scan"]
         incoming = state["incoming"]
-        root = _Node(initial, incoming)
-        self._trace_node(state["trace"], root, depth=1)
+        scan.pool = incoming["balance"] or Decimal(0)
+        if scan.pool >= incoming["amount"] * self.pool_multiplier:
+            scan.node.reason = REASON_POOL
+            scan.node.mark = incoming["ts"]
+            return Command(update={"scan": scan}, goto="expand")
+        if scan.depth >= self.max_hops:
+            scan.node.reason = REASON_MAX_HOPS
+            return Command(update={"scan": scan}, goto="expand")
+        scan.cursor = incoming["ts"]
+        scan.seen.add(incoming["id"])
+        return Command(update={"scan": scan}, goto="window")
+
+    def _scan_window(self, state: BankFlowTraceState) -> Command[Literal["judge", "expand"]]:
+        trace = state["trace"]
+        scan = state["scan"]
+        if trace.states >= self.max_states:
+            scan.node.reason = REASON_MAX_STATES
+            trace.limited = True
+            for child in scan.node.transfers:
+                child.reason = REASON_MAX_STATES
+            return Command(update={"rows": []}, goto="expand")
+        trace.states += 1
+        end = scan.cursor + timedelta(days=self.window_days)
+        rows = self._window_rows(trace, state["incoming"]["receiver"], scan.cursor, end)
+        if not rows:
+            scan.node.reason = REASON_NO_MORE
+            return Command(update={"rows": []}, goto="expand")
+        return Command(update={"rows": rows, "window_end": end}, goto="judge")
+
+    def _judge_window(self, state: BankFlowTraceState) -> Command[Literal["window", "expand"]]:
+        scan = state["scan"]
+        incoming = state["incoming"]
+        seed = incoming["amount"]
+        for raw in state["rows"]:
+            row = self._normalize(raw, incoming["receiver"])
+            if row is None or row["id"] in scan.seen or row["ts"] < scan.cursor:
+                continue
+            scan.seen.add(row["id"])
+            if row["outgoing"]:
+                scan.node.transfers.append(_Node(row))
+                scan.spent += row["amount"]
+                if scan.spent > seed * Decimal("1.2"):
+                    scan.node.reason = REASON_OUT_LIMIT
+                    scan.node.mark = row["ts"]
+                    return Command(update={"rows": []}, goto="expand")
+            else:
+                scan.pool += row["amount"]
+                if scan.pool >= seed * self.pool_multiplier:
+                    scan.node.reason = REASON_POOL
+                    scan.node.mark = row["ts"]
+                    return Command(update={"rows": []}, goto="expand")
+        scan.cursor = state["window_end"]
+        return Command(update={"rows": []}, goto="window")
+
+    def _expand_transfers(self, state: BankFlowTraceState) -> Command[Literal["locate", "collect"]]:
+        scan = state["scan"]
+        pending = state["pending"]
+        if scan.node.reason != REASON_MAX_STATES:
+            # 逆序压栈，保持原来逐笔展开的深度优先顺序。
+            pending.extend((child, scan.depth + 1) for child in reversed(scan.node.transfers))
+        if not pending:
+            return Command(update={"pending": pending}, goto="collect")
+        node, depth = pending.pop()
+        return Command(
+            update={"pending": pending, "scan": _Scan(node, depth, node.transfer["ts"])},
+            goto="locate",
+        )
+
+    def _collect_paths(self, state: BankFlowTraceState) -> dict:
+        root = state["root"]
         paths = []
-        self._collect(root, [initial], [incoming["receiver"]], paths)
+        self._collect(root, [root.transfer], [root.incoming["receiver"]], paths)
         return {"paths": paths}
 
     def _finish(self, state: BankFlowTraceState) -> dict:
@@ -704,7 +751,7 @@ class BankFlowTraceAgent:
         initial = state["initial"]
         if initial is None:
             return {"result": self._empty_result(parameters, trace.sql, [WARNING_NO_RECORD])}
-        if state["incoming"] is None:
+        if state["root"].incoming is None:
             result = self._empty_result(parameters, trace.sql, [WARNING_NO_INCOMING], initial)
             return {"result": result}
 
@@ -745,45 +792,38 @@ class BankFlowTraceAgent:
         return {"result": result}
 
     def _build(self):
-        graph = StateGraph(BankFlowTraceState)
+        graph = StateGraph(BankFlowTraceState, context_schema=_TraceContext)
+        graph.add_node("inspect", self._prepare_trace)
         graph.add_node("source", self._source_transaction)
         graph.add_node("locate", self._incoming_transaction)
-        graph.add_node("follow", self._trace_paths)
+        graph.add_node("pool", self._check_pool)
+        graph.add_node("window", self._scan_window)
+        graph.add_node("judge", self._judge_window)
+        graph.add_node("expand", self._expand_transfers)
+        graph.add_node("collect", self._collect_paths)
         graph.add_node("finish", self._finish)
-        graph.add_edge(START, "source")
-        graph.add_conditional_edges(
-            "source",
-            self._source_route,
-            {"locate": "locate", "finish": "finish"},
-        )
-        graph.add_conditional_edges(
-            "locate",
-            self._incoming_route,
-            {"follow": "follow", "finish": "finish"},
-        )
-        graph.add_edge("follow", "finish")
+        graph.add_edge(START, "inspect")
+        graph.add_edge("inspect", "source")
+        graph.add_edge("collect", "finish")
         graph.add_edge("finish", END)
         return graph.compile()
 
     def stream(self):
         graph = self._build()
         with database(self.state, self.db, self.source) as (dao, info):
-            reference, mapping = self._inspect_table(dao, info, self.table)
-            quote = dao.client.dialect.identifier_preparer.quote
-            trace = _Trace(
-                dao=dao,
-                reference=reference,
-                mapping=mapping,
-                columns=self._selected_columns(mapping, quote),
-                refs=self._refs(quote, mapping),
-            )
             for event in graph.stream(
-                    {"trace": trace},
+                    {},
                     config={"recursion_limit": self.recursion_limit},
+                    context={"dao": dao, "schema": info.get("schema")},
                     stream_mode="updates",
             ):
                 node, values = next(iter(event.items()))
-                yield {"type": "node", "node": node, "values": values}
+                public_values = {
+                    key: values[key]
+                    for key in ("initial", "incoming", "paths", "result")
+                    if key in values
+                }
+                yield {"type": "node", "node": node, "values": public_values}
 
     def run(self) -> dict:
         result = None

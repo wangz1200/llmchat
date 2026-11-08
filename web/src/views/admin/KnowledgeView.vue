@@ -18,11 +18,11 @@ import {
 import {
   deleteFile as deleteFileApi,
   downloadFile as downloadFileApi,
-  getSyncOptions,
   listFileChunks,
   listFiles,
   uploadFile as uploadFileApi,
 } from '@/api/file'
+import { listModels } from '@/api/model'
 import { createTask } from '@/api/task'
 import { formatDateTime } from '@/utils/format'
 
@@ -119,7 +119,7 @@ const syncTarget = ref(null)
 const syncLoading = ref(false)
 const syncError = ref('')
 const syncOptionsError = ref('')
-const syncModels = reactive({ llm_models: [], vlm_models: [], vector: 'default' })
+const syncModels = reactive({ llm_models: [], vlm_models: [] })
 let syncOptionsRequestId = 0
 const syncForm = reactive({
   llm: '',
@@ -144,11 +144,10 @@ async function loadSyncOptions() {
   syncLoading.value = true
   syncOptionsError.value = ''
   try {
-    const data = await getSyncOptions()
+    const models = await listModels()
     if (requestId !== syncOptionsRequestId || !syncOpen.value) return
-    syncModels.llm_models = data?.llm_models || []
-    syncModels.vlm_models = data?.vlm_models || []
-    syncModels.vector = data?.vector || 'default'
+    syncModels.llm_models = models.filter(item => item.type === 'llm')
+    syncModels.vlm_models = models.filter(item => item.type === 'vlm')
     if (!syncModels.llm_models.some(item => item.name === syncForm.llm)) {
       syncForm.llm = syncModels.llm_models[0]?.name || ''
     }
@@ -228,7 +227,7 @@ async function doSync() {
         file_id: file.id,
         llm: syncForm.llm,
         vlm: syncForm.vlm,
-        vector: syncModels.vector,
+        vector: 'kb',
         rebuild: Boolean(syncForm.rebuild),
         thinking: Boolean(syncForm.thinking),
         temperature,
@@ -541,7 +540,7 @@ async function refresh() {
             <label class="field-label" for="sync-llm">内容提取模型<span class="req">*</span></label>
             <select id="sync-llm" v-model="syncForm.llm" class="select" :disabled="syncLoading || Boolean(syncingId)">
               <option value="" disabled>请选择模型</option>
-              <option v-for="item in syncModels.llm_models" :key="item.name" :value="item.name">{{ item.name }}</option>
+              <option v-for="item in syncModels.llm_models" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
             </select>
             <span class="field-hint">用于提取 Wiki、图片和表格名称。</span>
           </div>
@@ -549,7 +548,7 @@ async function refresh() {
             <label class="field-label" for="sync-vlm">图片识别模型</label>
             <select id="sync-vlm" v-model="syncForm.vlm" class="select" :disabled="syncLoading || Boolean(syncingId)">
               <option value="">不识别图片内容</option>
-              <option v-for="item in syncModels.vlm_models" :key="item.name" :value="item.name">{{ item.name }}</option>
+              <option v-for="item in syncModels.vlm_models" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
             </select>
             <span class="field-hint">用于识别图片中的文字和内容。</span>
           </div>

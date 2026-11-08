@@ -30,6 +30,7 @@ from app.store import init as init_vector
 from app.api import auth as auth_api
 from app.api import chat as chat_api
 from app.api import file as file_api
+from app.api import model as model_api
 from app.api import report as report_api
 from app.api import task as task_api
 from app.api import user as user_api
@@ -141,6 +142,7 @@ async def lifespan(app: FastAPI):
     user_api.init(app)
     chat_api.init(app)
     file_api.init(app)
+    model_api.init(app)
     task_api.init(app)
     report_api.init(app)
     print("[startup] done", flush=True)

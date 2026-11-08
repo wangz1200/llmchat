@@ -14,28 +14,6 @@
 import { API_BASE } from './http'
 import { getToken } from '@/utils/auth'
 
-const auditChat = import.meta.env.VITE_CHAT_MODEL_PROFILE === 'audit'
-
-export const models = auditChat ? [
-  { value: 'llm', label: 'Qwen3.8-27B', desc: '审计问答' },
-] : [
-  { value: 'qwen3_5-122b-a10b-ali', label: 'Qwen3.5 122B', desc: '长文档理解' },
-  { value: 'deepseek-flash', label: 'DeepSeek Flash', desc: '低延迟问答' },
-]
-
-export const DEFAULT_CHAT_MODEL = models[0].value
-
-const MODEL_ALIAS = {
-  gxllm: 'qwen3_5-122b-a10b-ali',
-  llm: 'qwen3_5-122b-a10b-ali',
-  'deepseek-reasoner': 'deepseek-flash',
-}
-
-export function resolveModel(value) {
-  if (auditChat) return DEFAULT_CHAT_MODEL
-  return MODEL_ALIAS[value] || value || DEFAULT_CHAT_MODEL
-}
-
 export async function newSessionId() {
   const token = getToken()
   const response = await fetch(`${API_BASE}/chat/session/id`, {
@@ -211,7 +189,7 @@ export async function* streamChat({
       body: JSON.stringify({
         content: prompt,
         session_id: numericSession(sessionId),
-        model: resolveModel(model),
+        model,
         kb: Boolean(useKb),
         thinking: Boolean(deepThinking),
         wiki_score: Number(wikiScore) || 0,

@@ -9,15 +9,13 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useToast } from '@/composables/useToast'
 import { API_BASE } from '@/api/http'
+import { listModels } from '@/api/model'
 import { createSession, deleteSession as deleteSessionLocal, sessions, touchSession } from '@/mock/db'
 import {
-  DEFAULT_CHAT_MODEL,
   deleteSession as deleteSessionApi,
   listLogs,
   listSessions,
-  models,
   newSessionId,
-  resolveModel,
   streamChat,
 } from '@/api/chat'
 import { currentUser } from '@/utils/auth'
@@ -33,7 +31,10 @@ const activeSession = computed(() => sessions.find((item) => item.id === activeI
 const messages = computed(() => activeSession.value?.messages || [])
 
 const input = ref('')
-const model = ref(resolveModel(activeSession.value?.model))
+const models = ref([])
+const modelsLoading = ref(true)
+const modelsError = ref('')
+const model = ref('')
 const useKb = ref(true)
 const deepThinking = ref(false)
 const wikiScore = ref(0.2)
@@ -57,7 +58,7 @@ const toolLabels = {
 }
 
 const hasMessages = computed(() => messages.value.length > 0)
-const canSend = computed(() => input.value.trim().length > 0 && !streaming.value)
+const canSend = computed(() => input.value.trim().length > 0 && Boolean(model.value) && !streaming.value)
 const lastAssistantId = computed(() => {
   const last = [...messages.value].reverse().find((item) => item.role === 'assistant')
   return last?.id || ''
@@ -187,6 +188,24 @@ function previewOf(session) {
 
 /* ---------------- 会话操作 ---------------- */
 
+function resolveModel(value) {
+  return models.value.find((item) => item.name === value)?.name || models.value[0]?.name || ''
+}
+
+async function loadChatModels() {
+  modelsLoading.value = true
+  modelsError.value = ''
+  try {
+    models.value = (await listModels()).filter((item) => item.type === 'llm')
+    model.value = resolveModel(activeSession.value?.model)
+    if (!model.value) modelsError.value = '当前服务未提供对话模型'
+  } catch (error) {
+    modelsError.value = error.message || '模型列表加载失败'
+  } finally {
+    modelsLoading.value = false
+  }
+}
+
 async function openSession(session) {
   if (streaming.value) {
     toast.info('请先停止当前回答')
@@ -198,14 +217,14 @@ async function openSession(session) {
   await loadHistory(session)
 }
 
-async function createRemoteSession() {
+async function createRemoteSession(selectedModel = resolveModel()) {
   let sid = 0
   try {
     sid = await newSessionId()
   } catch {
     sid = 0
   }
-  const session = createSession('新的对话', sid, DEFAULT_CHAT_MODEL)
+  const session = createSession('新的对话', sid, selectedModel)
   session.loaded = true
   return session
 }
@@ -278,7 +297,7 @@ async function loadSessions() {
     const mapped = rows.map((row) => ({
       id: Number(row.session_id),
       title: String(row.session_name || '新的对话'),
-      model: DEFAULT_CHAT_MODEL,
+      model: resolveModel(row.model),
       updatedAt: Number(row.datetime || 0) * 1000,
       messages: [],
       loaded: false,
@@ -377,11 +396,12 @@ function applyEvent(event, reply) {
 
 async function sendMessage(override, options = {}) {
   const content = String(override ?? input.value).trim()
-  if (!content || streaming.value) return
+  const selectedModel = model.value
+  if (!content || !selectedModel || streaming.value) return
 
   let session = activeSession.value
   if (!session) {
-    const created = await createRemoteSession()
+    const created = await createRemoteSession(selectedModel)
     activeId.value = created.id
     // createSession 返回的是原始对象；这里要拿 reactive 数组里的代理，
     // 否则后续流式更新不会触发视图刷新（只有新建的会话会复现）。
@@ -410,7 +430,7 @@ async function sendMessage(override, options = {}) {
   if (session.messages.length <= 2) {
     session.title = truncate(content, 18)
   }
-  session.model = model.value
+  session.model = selectedModel
   touchSession(session)
 
   input.value = ''
@@ -423,7 +443,7 @@ async function sendMessage(override, options = {}) {
   try {
     const stream = streamChat({
       prompt: content,
-      model: model.value,
+      model: selectedModel,
       useKb: useKb.value,
       deepThinking: deepThinking.value,
       wikiScore: wikiScore.value,
@@ -471,7 +491,7 @@ function stopGenerating() {
 }
 
 function regenerate() {
-  if (streaming.value) return
+  if (streaming.value || !model.value) return
   const list = messages.value
   const lastIndex = list.length - 1
   const last = list[lastIndex]
@@ -520,10 +540,11 @@ watch(activeId, () => {
 })
 
 watch(model, (value) => {
-  if (activeSession.value) activeSession.value.model = value
+  if (value && activeSession.value) activeSession.value.model = value
 })
 
 onMounted(() => {
+  loadChatModels()
   loadSessions()
 })
 
@@ -618,7 +639,7 @@ onBeforeUnmount(() => {
             <h1>{{ activeSession?.title || '新的对话' }}</h1>
             <div class="chat-sub">
               <span class="dot-live"></span>
-              在线接口 · {{ models.find((item) => item.value === model)?.label || model }}
+              在线接口 · {{ models.find((item) => item.name === model)?.model || model || '未选择模型' }}
             </div>
           </div>
         </div>
@@ -781,8 +802,9 @@ onBeforeUnmount(() => {
               <div class="composer-opt-main">
                 <label class="opt-select">
                   <AppIcon name="bot" :size="14" />
-                  <select v-model="model" :disabled="streaming" aria-label="选择模型">
-                    <option v-for="item in models" :key="item.value" :value="item.value">{{ item.label }}</option>
+                  <select v-model="model" :disabled="streaming || modelsLoading || !models.length" aria-label="选择模型">
+                    <option v-if="!models.length" value="">{{ modelsLoading ? '正在加载模型…' : '暂无可用模型' }}</option>
+                    <option v-for="item in models" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
                   </select>
                 </label>
                 <button
@@ -843,7 +865,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-        <p class="composer-tip">可提问知识库文档内容，引用来源见右侧面板。</p>
+        <p v-if="modelsError" class="composer-tip" role="alert">
+          {{ modelsError }}
+          <button class="btn btn-ghost btn-sm" type="button" @click="loadChatModels">重试</button>
+        </p>
+        <p v-else class="composer-tip">可提问知识库文档内容，引用来源见右侧面板。</p>
       </footer>
     </section>
 
