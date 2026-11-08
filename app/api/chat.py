@@ -31,7 +31,6 @@ class ChatReq(BaseModel):
     thinking: bool = False
     kb: str | int | bool | None = True
     db: str | int | list[str | int] | bool | None = None
-    max_page_chars: int | None = Field(default=None, ge=1)
     wiki_score: float = Field(default=0.5, ge=0, le=1)
     chunk_score: float = Field(default=0.5, ge=0, le=1)
     filter_chunk: bool = False
@@ -218,7 +217,6 @@ async def chat_req(
             thinking=req.thinking,
             kb=req.kb,
             db=req.db,
-            max_page_chars=req.max_page_chars,
             wiki_score=req.wiki_score,
             chunk_score=req.chunk_score,
             filter_chunk=req.filter_chunk,

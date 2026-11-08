@@ -216,7 +216,6 @@ Authorization: Bearer <token>
 | `db` | 设置 `kb: false` 和 `db: true` 进入数据问答，仅限管理员。两项都关闭时进入普通对话 |
 | `thinking` | 是否开启思考模式（Qwen 系列通过 `enable_thinking` 透传） |
 | `max_tokens` | 知识问答和数据问答每次模型调用的输出 token 上限。省略或传 `0` 时使用 Agent 默认值 `32000`，传正整数可覆盖 |
-| `max_page_chars` | 数据问答每页查询结果表格的输入字符上限，须为正整数。API 省略时使用 `50000`，前端默认提交 `8000` |
 | `wiki_score` | Wiki 向量检索阈值，默认 `0.5` |
 | `chunk_score` | 正文 chunk 向量检索阈值，默认 `0.5` |
 | `filter_chunk` | `true` 按片段筛选；`false` 按文件筛选并保留该文件本次召回的正文片段，默认 `false` |
@@ -381,7 +380,7 @@ overlap    = 30
 
 - SQL 按当前数据库方言生成，每次在只读事务中执行一条 `SELECT` 或 `WITH` 查询。
 - 明细查询先用最多 `page_size + 1` 条记录探测规模，再读取指定页。页码从 `1` 开始，`DbAgent` 的 `page_size` 构造参数默认 `200` 行。达到探测上限时报告已确认的行数下限，并标记当前页是否还有下一页。
-- 发给模型的单页结果表格受 `max_page_chars` 限制。精确总数通过聚合查询获取。
+- 发给模型的单页结果表格使用 `DbAgent` 的 `max_page_chars` 默认值 `50000` 字符。精确总数通过聚合查询获取。
 
 ## 报告管理
 

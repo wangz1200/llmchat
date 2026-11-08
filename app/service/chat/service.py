@@ -214,7 +214,6 @@ class ChatService:
             max_tokens: int = 0,
             recursion_limit: int = 32,
             thinking: bool = True,
-            max_page_chars: int | None = None,
     ):
         if self.state is None:
             raise RuntimeError("ChatService 尚未初始化")
@@ -243,8 +242,6 @@ class ChatService:
             return
         if db:
             from app.agent.qa.db import DbAgent
-            if max_page_chars is not None:
-                qa_options["max_page_chars"] = max_page_chars
             agent = DbAgent(
                 state=self.state,
                 db=None,

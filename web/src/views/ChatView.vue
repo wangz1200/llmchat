@@ -43,7 +43,6 @@ const useKb = ref(true)
 const deepThinking = ref(false)
 const wikiScore = ref(0.2)
 const chunkScore = ref(0.55)
-const maxPageChars = ref(8000)
 const filterChunk = ref(false)
 const streaming = ref(false)
 const signal = ref(null)
@@ -68,10 +67,8 @@ const toolLabels = {
 }
 
 const hasMessages = computed(() => messages.value.length > 0)
-const validPageChars = computed(() => Number.isSafeInteger(maxPageChars.value) && maxPageChars.value > 0)
 const canSend = computed(() =>
-  input.value.trim().length > 0 && Boolean(model.value) && !streaming.value &&
-  (!props.dataMode || validPageChars.value),
+  input.value.trim().length > 0 && Boolean(model.value) && !streaming.value,
 )
 const lastAssistantId = computed(() => {
   const last = [...messages.value].reverse().find((item) => item.role === 'assistant')
@@ -419,7 +416,7 @@ async function sendMessage(override, options = {}) {
   const content = String(override ?? input.value).trim()
   const selectedModel = model.value
   const dataMode = props.dataMode
-  if (!content || !selectedModel || streaming.value || (dataMode && !validPageChars.value)) return
+  if (!content || !selectedModel || streaming.value) return
 
   let session = activeSession.value
   if (!session) {
@@ -468,7 +465,6 @@ async function sendMessage(override, options = {}) {
       model: selectedModel,
       useKb: useKb.value,
       useDb: dataMode,
-      maxPageChars: maxPageChars.value,
       deepThinking: deepThinking.value,
       wikiScore: wikiScore.value,
       chunkScore: chunkScore.value,
@@ -515,7 +511,7 @@ function stopGenerating() {
 }
 
 function regenerate() {
-  if (streaming.value || !model.value || (props.dataMode && !validPageChars.value)) return
+  if (streaming.value || !model.value) return
   const list = messages.value
   const lastIndex = list.length - 1
   const last = list[lastIndex]
@@ -897,18 +893,6 @@ onBeforeUnmount(() => {
                   <span class="mono">{{ Number(chunkScore).toFixed(2) }}</span>
                 </label>
               </div>
-              <label v-else class="opt-range" title="每页传给模型的表格正文字符上限">
-                每页字符上限
-                <input
-                  v-model.number="maxPageChars"
-                  class="input mono"
-                  type="number"
-                  min="1"
-                  step="1"
-                  :disabled="streaming"
-                  :aria-invalid="!validPageChars"
-                />
-              </label>
             </div>
 
             <div class="composer-send">
@@ -927,7 +911,6 @@ onBeforeUnmount(() => {
           {{ modelsError }}
           <button class="btn btn-ghost btn-sm" type="button" @click="loadChatModels">重试</button>
         </p>
-        <p v-else-if="dataMode && !validPageChars" class="composer-tip" role="alert">每页字符上限须为正整数。</p>
         <p v-else class="composer-tip">{{ dataMode ? '描述要查询的数据、筛选条件和统计口径。' : '可提问知识库文档内容，引用来源见右侧面板。' }}</p>
       </footer>
     </section>
@@ -2025,12 +2008,6 @@ onBeforeUnmount(() => {
 .opt-range input[type='range'] {
   width: 66px;
   accent-color: var(--teal-500);
-}
-
-.opt-range input[type='number'] {
-  width: 88px;
-  height: 26px;
-  padding: 0 6px;
 }
 
 .opt-range .mono {

@@ -38,7 +38,7 @@ VITE_API_BASE=http://127.0.0.1:21000
 | --- | --- | --- |
 | `#/login` | 登录 | 真实账号登录及跳转 |
 | `#/chat` | 知识问答 | 会话历史、流式回答、思考内容、检索参数、引用片段、下载、停止生成 |
-| `#/chat/data` | 数据问答 | 与知识问答切换、查询及多轮追问、设置每页字符上限。查询仅限管理员 |
+| `#/chat/data` | 数据问答 | 与知识问答切换、查询及多轮追问。查询仅限管理员 |
 | `#/admin/overview` | 概览 | 用户、知识、任务与会话数据概览 |
 | `#/admin/users` | 用户管理 | 搜索、分页、新建、编辑、重置密码、删除 |
 | `#/admin/knowledge` | 知识管理 | 上传、同步选项、Wiki 摘要、正文片段预览、原文件下载、删除 |
@@ -64,7 +64,7 @@ VITE_API_BASE=http://127.0.0.1:21000
 - 文件列表字段含 `file_wiki`，摘要直接使用数据库中的已有内容；下载通过 `GET /file/download?file_id=`。
 - 任务类型为 `file.sync`、`report.generate`，状态为 `waitting`、`running`、`finished`、`error`；刷新时同步更新当前任务及日志，并继续获取超过单页上限的记录。
 - 问答通过 `GET /model/list` 获取可用的 `llm` 模型。知识问答可设置 `wiki_score`、`chunk_score`、`filter_chunk` 和思考模式。`filter_chunk=false` 按文件筛选资料，`true` 按片段筛选。
-- 数据问答提交 `kb: false`、`db: true` 和 `max_page_chars`。每页字符上限默认 `8000`，可在问答选项里改为其他正整数。两种问答默认使用后端的 `32000` 输出 token 上限，接口调用方可通过 `max_tokens` 覆盖。
+- 数据问答提交 `kb: false` 和 `db: true`，每页结果表格使用后端默认的 `50000` 字符上限。两种问答默认使用后端的 `32000` 输出 token 上限，接口调用方可通过 `max_tokens` 覆盖。
 - SSE 支持 `assistant`、`tool`、`reference` 消息；收到完成帧或 `[DONE]` 才按成功结束。提前断流、显式错误会显示失败，停止生成会取消请求并释放响应流。
 - 用户编辑可清空备注；未提交密码时保留原密码。
 - Redis 队列与数据库审计字段保持 `created_by`、`created_at`；部分查询接口使用 `user_id`、`datetime` 别名，页面按接口映射。

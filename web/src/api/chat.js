@@ -153,7 +153,6 @@ export async function* streamChat({
   model,
   useKb = true,
   useDb = false,
-  maxPageChars,
   deepThinking = false,
   wikiScore = 0.2,
   chunkScore = 0.55,
@@ -199,7 +198,6 @@ export async function* streamChat({
         filter_chunk: Boolean(filterChunk),
         messages: null,
         db: useDb ? true : null,
-        max_page_chars: useDb ? maxPageChars : undefined,
       }),
       signal: controller.signal,
     })
