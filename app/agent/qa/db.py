@@ -187,21 +187,41 @@ class DbAgent:
     def _check(self):
         if self.engine:
             return
-        self.source = {
-            "driver": "postgresql",
-            "host": "192.168.150.23",
-            "port": 5432,
-            "user": "postgres",
-            "password": "6Tr7YZTiw#6a8MO4",
-            "name": "audit_standard",
-            "schema": "public",
-        }
-        driver = self.DRIVER.get(
-            self.source.get("driver", None),
-            None,
-        )
+        # self.source = {
+        #     "driver": "postgresql",
+        #     "host": "192.168.150.23",
+        #     "port": 5432,
+        #     "user": "postgres",
+        #     "password": "6Tr7YZTiw#6a8MO4",
+        #     "name": "audit_standard",
+        #     "schema": "public",
+        # }
+        if not self.source:
+            url = self.state.config.domain.db_url if self.state.config else ""
+            if not url:
+                raise ValueError("请配置 domain.db_url 或传入 source")
+            if not self.db or isinstance(self.db, bool) or not isinstance(self.db, (str, int)):
+                raise ValueError("请提供数据源 ID")
+            response = httpx.get(
+                url=url, 
+                params={"id": self.db}, 
+                timeout=10, 
+                follow_redirects=True,
+            )
+            response.raise_for_status()
+            body = response.json()
+            if body["code"] != 200:
+                raise ValueError("数据源查询失败")
+            source = body["data"]
+            if not isinstance(source, dict) or not source:
+                raise ValueError("数据源接口未返回连接信息")
+            self.source = source
+        source_driver = self.source.get("driver", None)
+        if not source_driver:
+            raise ValueError("数据源缺少数据库驱动 driver")
+        driver = self.DRIVER.get(str(source_driver).strip().lower(), None)
         if not driver:
-            raise Exception("未匹配到数据库驱动")
+            raise ValueError("未匹配到数据库驱动")
         connect_args = {
             "connect_timeout": 5,
         }
@@ -211,7 +231,6 @@ class DbAgent:
             "pool_timeout": 10,
             "connect_args": connect_args,
         }
-        source_driver = str(self.source.get("driver") or "").strip().lower()
         if source_driver in {"postgresql", "kingbase"}:
             schema = str(self.source.get("schema") or "public").strip()
             safe_schema = schema.replace('"', "")
@@ -232,7 +251,6 @@ class DbAgent:
         )
 
     def _schema_name(self) -> str | None:
-        """PostgreSQL/Kingbase 使用 schema；MySQL 不使用 schema。"""
         if self.engine is None:
             return None
         if self.engine.dialect.name not in {"postgresql", "kingbase"}:
@@ -305,7 +323,6 @@ class DbAgent:
     def _table(
             self,
     ):
-        """获取指定数据表的名称及备注，未指定时列出当前 schema 的全部表。"""
         schema = self._schema_name()
         with self.engine.connect() as conn:
             inspector = sa.inspect(conn)
@@ -334,9 +351,6 @@ class DbAgent:
             self,
             table: str | list[str],
     ) -> str:
-        """
-        获取指定数据表的字段定义及备注
-        """
         names = shared.util.list_(table)
         schema = self._schema_name()
         sections = [
@@ -389,7 +403,6 @@ class DbAgent:
             stmt: str,
             page: int = 1,
     ) -> str:
-        """探测查询结果规模，只读取所请求的一页。"""
         stmt = stmt.strip().removesuffix(";")
         if ";" in stmt or not re.match(r"^(SELECT|WITH)\b", stmt, flags=re.I):
             return "SQL 执行错误：仅支持单条 SELECT 或 WITH 查询"
@@ -503,8 +516,9 @@ class DbAgent:
             self,
             state: DbState,
     ):
-        """根据原问题选择 SQL 所需的数据表或视图。"""
-        self._check()
+        await asyncio.to_thread(
+            self._check,
+        )
         llm = self._model(
             model=self.model,
             thinking=self.thinking,
@@ -569,9 +583,6 @@ class DbAgent:
             self,
             state: DbState,
     ):
-        """
-        按已选数据表生成并执行一步 SQL，将步骤结果追加到 state.result。
-        """
         selected = state.get("selected") or []
         if not selected:
             return {

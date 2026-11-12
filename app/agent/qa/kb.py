@@ -165,63 +165,9 @@ retrieval_question 非空时，用它理解原问题中的指代和范围。
         self.history = []
 
     def _check(self):
-        self.files = "SUPER"
+        self.files = True
         if self.files == "SUPER":
             return
-        url = str(
-            getattr(self.state.config.domain, "kb_url", "") or ""
-        ).strip()
-        self.files = []
-        if not url or not self.user_id:
-            return
-        try:
-            response = httpx.get(
-                url,
-                params={
-                    "user_id": self.user_id,
-                    "kb": self.kb,
-                },
-                timeout=10,
-                follow_redirects=True,
-            )
-            if response.status_code != 200:
-                raise RuntimeError(f"HTTP {response.status_code}")
-            body = response.json()
-        except Exception as ex:  # noqa: BLE001
-            print(f"[warn] load user kb files failed: {ex}", file=sys.stderr)
-            return
-        data = body.get("data", body) if isinstance(body, dict) else body
-        if isinstance(data, dict):
-            for key in ("file_id", "files", "file_ids", "file_list", "list", "data"):
-                if key in data:
-                    data = data[key]
-                    break
-            else:
-                data = [data]
-        if data == "SUPER":
-            self.files = "SUPER"
-            return
-        if not isinstance(data, (list, tuple)):
-            data = [data]
-        files = []
-        for item in data:
-            if isinstance(item, dict):
-                value = item.get("file_id") or item.get("id")
-            elif isinstance(item, (list, tuple)):
-                for value in item:
-                    value = str(value or "").strip()
-                    if value:
-                        files.append(value)
-                continue
-            else:
-                value = item
-            value = str(value or "").strip()
-            if value == "SUPER":
-                self.files = "SUPER"
-                return
-            if value:
-                files.append(value)
-        self.files = list(dict.fromkeys(files))
 
     def _embed_query(
             self,
@@ -288,19 +234,18 @@ retrieval_question 非空时，用它理解原问题中的指代和范围。
             temperature=temperature,
             max_tokens=self.max_tokens,
         )
+        messages = [
+            {
+                "role": "system",
+                "content": system,
+            },
+            {
+                "role": "user",
+                "content": user,
+            },
+        ]
         for attempt in range(3):
-            result = model.invoke(
-                [
-                    {
-                        "role": "system",
-                        "content": system,
-                    },
-                    {
-                        "role": "user",
-                        "content": user,
-                    },
-                ]
-            )
+            result = model.invoke(messages)
             content = (
                 result.content
                 if hasattr(result, "content")
@@ -319,9 +264,21 @@ retrieval_question 非空时，用它理解原问题中的指代和范围。
             )
             try:
                 return json.loads(match.group(1) if match else content)
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as ex:
                 if attempt == 2:
-                    raise
+                    raise ValueError(
+                        f"大模型输出 JSON 解析失败，已尝试 {attempt + 1} 次：{ex}"
+                    ) from ex
+                messages.extend([
+                    {
+                        "role": "assistant",
+                        "content": content,
+                    },
+                    {
+                        "role": "user",
+                        "content": f"上次输出解析失败：{ex}\n请修正，只返回有效的 JSON，不要添加解释。",
+                    },
+                ])
 
     def _context(
             self,

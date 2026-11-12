@@ -63,6 +63,25 @@ class ConfigTable(TableSchema):
         )
 
 
+class DeptTable(TableSchema):
+
+    TABLE_NAME = "dept"
+    TABLE_COMMENT = "机构信息表"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, comment="机构ID"),
+            sa.Column("pid", sa.BIGINT, nullable=False, default="", comment="上级机构ID"),
+            sa.Column("name", sa.VARCHAR(128), nullable=False, default="", comment="机构名称"),
+            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="机构类型"),
+            sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+
+
 class UserTable(TableSchema):
 
     TABLE_NAME = "user"
@@ -70,7 +89,6 @@ class UserTable(TableSchema):
 
     @classmethod
     def columns(cls):
-        """返回表列定义"""
         return (
             sa.Column("id", sa.BIGINT, nullable=False, comment="用户ID"),
             sa.Column("user", sa.VARCHAR(128), nullable=False, default="", comment="用户名"),
@@ -91,11 +109,45 @@ class PasswordTable(TableSchema):
 
     @classmethod
     def columns(cls):
-        """返回表列定义"""
         return (
             sa.Column("user_id", sa.BIGINT, nullable=False, default=0, comment="用户ID"),
             sa.Column("password", sa.VARCHAR(512), nullable=False, default="", comment="密码"),
             sa.UniqueConstraint("user_id"),
+        )
+
+
+class MenuTable(TableSchema):
+
+    TABLE_NAME = "menu"
+    TABLE_COMMENT = "菜单"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="菜单ID"),
+            sa.Column("pid", sa.BIGINT, nullable=False, default=0, comment="上级ID"),
+            sa.Column("name", sa.VARCHAR(512), nullable=False, default="", comment="菜单名称"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+
+
+class PriTable(TableSchema):
+
+    TABLE_NAME = "pri"
+    TABLE_COMMENT = "权限描述表"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="权限ID"),
+            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="权限类型，如：dept、menu、kb、db等"),
+            sa.Column("key", sa.VARCHAR(128), nullable=False, default="", comment="权限主键"),
+            sa.Column("value", sa.JSON, nullable=False, default="", comment="权限内容"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳"),
+            sa.PrimaryKeyConstraint("id"),
         )
 
 
@@ -106,7 +158,6 @@ class ChatSessionTable(TableSchema):
 
     @classmethod
     def columns(cls):
-        """返回表列定义"""
         return (
             sa.Column("id", sa.BIGINT, nullable=False, comment="会话ID"),
             sa.Column("name", sa.VARCHAR(128), nullable=False, default=0, comment="对话名称"),
@@ -128,7 +179,7 @@ class ChatLogTable(TableSchema):
         return (
             sa.Column("id", sa.VARCHAR(512), nullable=False, default=0, comment="对话ID", ),
             sa.Column("session_id", sa.BIGINT, nullable=False, default=0, comment="会话ID", ),
-            sa.Column("type", sa.VARCHAR(512), nullable=False, default="", comment="l类型", ),
+            sa.Column("type", sa.VARCHAR(512), nullable=False, default="", comment="类型", ),
             sa.Column("prompt", sa.TEXT, nullable=False, default="", comment="提示词", ),
             sa.Column("role", sa.VARCHAR(512), nullable=False, default="", comment="角色", ),
             sa.Column("content", sa.TEXT, nullable=False, default="", comment="内容", ),

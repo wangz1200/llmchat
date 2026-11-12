@@ -64,7 +64,7 @@ VITE_API_BASE=http://127.0.0.1:21000
 - 文件列表字段含 `file_wiki`，摘要直接使用数据库中的已有内容；下载通过 `GET /file/download?file_id=`。
 - 任务类型为 `file.sync`、`report.generate`，状态为 `waitting`、`running`、`finished`、`error`；刷新时同步更新当前任务及日志，并继续获取超过单页上限的记录。
 - 问答通过 `GET /model/list` 获取可用的 `llm` 模型。知识问答可设置 `wiki_score`、`chunk_score`、`filter_chunk` 和思考模式。`filter_chunk=false` 按文件筛选资料，`true` 按片段筛选。
-- 数据问答提交 `kb: false` 和 `db: true`，每页结果表格使用后端默认的 `50000` 字符上限。两种问答默认使用后端的 `32000` 输出 token 上限，接口调用方可通过 `max_tokens` 覆盖。
+- 数据问答页面提交 `kb: false` 和 `db: true`。通过接口发起数据库查询时，`db` 需要传入数据源 ID。每页结果表格使用后端默认的 `50000` 字符上限。两种问答默认使用后端的 `32000` 输出 token 上限，接口调用方可通过 `max_tokens` 覆盖。
 - SSE 支持 `assistant`、`tool`、`reference` 消息；收到完成帧或 `[DONE]` 才按成功结束。提前断流、显式错误会显示失败，停止生成会取消请求并释放响应流。
 - 用户编辑可清空备注；未提交密码时保留原密码。
 - Redis 队列与数据库审计字段保持 `created_by`、`created_at`；部分查询接口使用 `user_id`、`datetime` 别名，页面按接口映射。

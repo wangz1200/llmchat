@@ -213,7 +213,7 @@ Authorization: Bearer <token>
 | `session_id` | 会话 ID；为空或新 ID 时自动建会话 |
 | `model` | 模型配置别名，可从 `GET /model/list` 获取 |
 | `kb` | 默认 `true`，启用时进入知识库问答 |
-| `db` | 设置 `kb: false` 和 `db: true` 进入数据问答，仅限管理员。两项都关闭时进入普通对话 |
+| `db` | 设置 `kb: false` 并传入数据源 ID 进入数据问答，仅限管理员。两项都关闭时进入普通对话 |
 | `thinking` | 是否开启思考模式（Qwen 系列通过 `enable_thinking` 透传） |
 | `max_tokens` | 知识问答和数据问答每次模型调用的输出 token 上限。省略或传 `0` 时使用 Agent 默认值 `32000`，传正整数可覆盖 |
 | `wiki_score` | Wiki 向量检索阈值，默认 `0.5` |
@@ -346,7 +346,7 @@ overlap    = 30
 4. `review` 根据原问题及补全后的追问筛选正文。`filter_chunk=true` 按片段筛选，`false` 按文件筛选。表格内容随解析后的正文参与检索。
 5. `answer`：只依据筛选后的资料流式回答；没有相关资料时返回明确提示。
 
-知识问答流程：`analyze → wiki → search → review → answer`。当前 `_check` 实现将文件范围设为 `SUPER`；它表示 Wiki 检索不限文件，并不跳过 Wiki 命中后的范围过滤。
+知识问答按 `analyze → wiki → search → review → answer` 执行。`_check` 从 `domain.kb_url` 返回的 `data` 列表读取当前用户的文件 ID。显式传入 `files="SUPER"` 时，Wiki 检索不限文件，正文检索仍按 Wiki 命中的文件筛选。
 
 检索结果中的引用包含：
 
@@ -376,7 +376,7 @@ overlap    = 30
 
 ## 数据问答
 
-管理员可在问答工作台切换到数据问答。`DbAgent` 先判断是否需要查库，再按 `analyze → select → execute → review → answer` 选表、生成并执行 SQL、审阅结果和回答。审阅节点可继续查询。当前数据源在 `DbAgent._check()` 中固定设置，`db` 请求参数用于选择问答模式。
+管理员可在问答工作台切换到数据问答。`DbAgent` 先判断是否需要查库，再按 `analyze → select → execute → review → answer` 选表、生成并执行 SQL、审阅结果和回答。审阅节点可继续查询。查库时用 `db` 作为 `id` 请求 `domain.db_url`，在返回 `code == 200` 时使用 `data` 中的连接信息。`data.driver` 必须指定受支持的数据库驱动，缺失或无效时直接报错。
 
 - SQL 按当前数据库方言生成，每次在只读事务中执行一条 `SELECT` 或 `WITH` 查询。
 - 明细查询先用最多 `page_size + 1` 条记录探测规模，再读取指定页。页码从 `1` 开始，`DbAgent` 的 `page_size` 构造参数默认 `200` 行。达到探测上限时报告已确认的行数下限，并标记当前页是否还有下一页。

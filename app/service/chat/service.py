@@ -244,7 +244,7 @@ class ChatService:
             from app.agent.qa.db import DbAgent
             agent = DbAgent(
                 state=self.state,
-                db=None,
+                db=db,
                 question=content,
                 session_id=session_id,
                 user_id=user_id,
