@@ -41,9 +41,7 @@ const modelsError = ref('')
 const model = ref('')
 const useKb = ref(true)
 const deepThinking = ref(false)
-const wikiScore = ref(0.2)
-const chunkScore = ref(0.55)
-const filterChunk = ref(false)
+const score = ref(0.55)
 const streaming = ref(false)
 const signal = ref(null)
 const search = ref('')
@@ -55,15 +53,22 @@ const deleteTarget = ref(null)
 const confirmOpen = ref(false)
 
 const toolLabels = {
-  prepare: '分析问题意图',
-  analyze: '分析问题意图',
+  search_knowledge: '检索知识库',
+  review_knowledge: '审阅相关资料',
   wiki: '检索 Wiki',
   search: '检索知识库',
   catalog: '读取数据表目录',
   select: '确定查询范围',
   execute: '执行数据查询',
   review: '审阅结果',
-  answer: '生成回答',
+  answer: '回答问题',
+}
+
+const toolIcons = {
+  running: 'refresh',
+  done: 'check',
+  error: 'close',
+  stopped: 'stop',
 }
 
 const hasMessages = computed(() => messages.value.length > 0)
@@ -285,14 +290,16 @@ function toMessage(row) {
     content: String(row.content || ''),
     thinking: '',
     thinkingOpen: false,
-    tools: calls.map((item) => ({
+    tools: calls.filter((item) => !['analyze', 'prepare', 'model'].includes(item.name)).map((item, index) => ({
+      toolCallId: String(item.tool_call_id || `${item.name}-${index}`),
       name: String(item.name || 'tool'),
       detail: '',
-      status: 'done',
+      status: item.status === 'error' ? 'error'
+        : item.status === 'cancelled' || item.status === 'running' ? 'stopped' : 'done',
     })),
     refs,
     createdAt,
-    status: 'done',
+    status: extra.status === 'error' ? 'error' : extra.status === 'cancelled' ? 'stopped' : 'done',
   }
 }
 
@@ -392,12 +399,13 @@ function applyEvent(event, reply) {
       reply.content += event.text
       break
     case 'tool': {
-      const existing = reply.tools.find((item) => item.name === event.name)
+      if (['analyze', 'prepare', 'model'].includes(event.name)) break
+      const existing = reply.tools.find((item) => item.toolCallId === event.toolCallId)
       if (existing) {
         existing.status = event.status
         existing.detail = event.detail
       } else {
-        reply.tools.push({ name: event.name, detail: event.detail, status: event.status })
+        reply.tools.push({ toolCallId: event.toolCallId, name: event.name, detail: event.detail, status: event.status })
       }
       break
     }
@@ -409,6 +417,13 @@ function applyEvent(event, reply) {
       break
     default:
       break
+  }
+}
+
+function finishTools(reply) {
+  const status = reply.status === 'error' ? 'error' : reply.status === 'stopped' ? 'stopped' : 'done'
+  for (const tool of reply.tools) {
+    if (tool.status === 'running') tool.status = status
   }
 }
 
@@ -466,9 +481,7 @@ async function sendMessage(override, options = {}) {
       useKb: useKb.value,
       useDb: dataMode,
       deepThinking: deepThinking.value,
-      wikiScore: wikiScore.value,
-      chunkScore: chunkScore.value,
-      filterChunk: filterChunk.value,
+      score: score.value,
       sessionId: session.id,
       signal: requestController.signal,
     })
@@ -490,6 +503,7 @@ async function sendMessage(override, options = {}) {
     }
   } finally {
     if (reply.status === 'streaming') reply.status = 'stopped'
+    finishTools(reply)
     reply.thinkingOpen = false
     session.updatedAt = Date.now()
     if (signal.value === requestController) {
@@ -506,7 +520,10 @@ function stopGenerating() {
   signal.value.abort()
   streaming.value = false
   const last = messages.value[messages.value.length - 1]
-  if (last && last.status === 'streaming') last.status = 'stopped'
+  if (last && last.status === 'streaming') {
+    last.status = 'stopped'
+    finishTools(last)
+  }
   toast.info('已停止生成')
 }
 
@@ -751,11 +768,11 @@ onBeforeUnmount(() => {
                 <div v-if="message.tools?.length" class="tool-row">
                   <span
                     v-for="tool in message.tools"
-                    :key="tool.name"
+                    :key="tool.toolCallId"
                     class="tool-chip"
-                    :class="{ running: tool.status === 'running' }"
+                    :class="tool.status"
                   >
-                    <AppIcon :name="tool.status === 'running' ? 'refresh' : 'check'" :size="12" />
+                    <AppIcon :name="toolIcons[tool.status]" :size="12" />
                     {{ toolLabels[tool.name] || tool.name }}
                     <em v-if="tool.detail">· {{ tool.detail }}</em>
                   </span>
@@ -868,29 +885,12 @@ onBeforeUnmount(() => {
                   <AppIcon name="sparkles" :size="14" />
                   深度思考
                 </button>
-                <button
-                  v-if="!dataMode"
-                  class="opt-chip"
-                  :class="{ active: filterChunk }"
-                  type="button"
-                  :disabled="streaming || !useKb"
-                  :title="filterChunk ? '按相关片段筛选引用' : '按相关文件筛选引用，保留文件内全部检索片段'"
-                  @click="filterChunk = !filterChunk"
-                >
-                  <AppIcon name="filter" :size="14" />
-                  片段筛选
-                </button>
               </div>
               <div v-if="!dataMode" class="opt-ranges">
-                <label class="opt-range" title="Wiki 文件检索相似度阈值">
-                  Wiki
-                  <input v-model.number="wikiScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
-                  <span class="mono">{{ Number(wikiScore).toFixed(2) }}</span>
-                </label>
-                <label class="opt-range" title="正文片段检索相似度阈值">
-                  Chunk
-                  <input v-model.number="chunkScore" type="range" min="0" max="1" step="0.05" :disabled="streaming" />
-                  <span class="mono">{{ Number(chunkScore).toFixed(2) }}</span>
+                <label class="opt-range" title="知识库检索相似度阈值，越高越严格">
+                  检索阈值
+                  <input v-model.number="score" type="range" min="0" max="1" step="0.05" :disabled="streaming || !useKb" />
+                  <span class="mono">{{ Number(score).toFixed(2) }}</span>
                 </label>
               </div>
             </div>
@@ -1658,6 +1658,17 @@ onBeforeUnmount(() => {
 
 .tool-chip.running :deep(svg) {
   animation: spin 1.1s linear infinite;
+}
+
+.tool-chip.error {
+  color: var(--red-600);
+  border-color: var(--red-500);
+  background: var(--red-100);
+}
+
+.tool-chip.stopped {
+  color: var(--ink-400);
+  background: var(--surface-2);
 }
 
 .answer-references {

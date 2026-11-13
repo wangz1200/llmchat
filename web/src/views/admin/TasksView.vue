@@ -44,7 +44,6 @@ const TYPE_TONES = {
   'file.parse': 'blue',
   'file.sync': 'teal',
   'kb.rebuild': 'violet',
-  'report.generate': 'amber',
 }
 
 const filtered = computed(() => {
@@ -580,7 +579,7 @@ async function save() {
             class="input"
             :class="{ invalid: error }"
             type="text"
-            placeholder="例如 向量同步 · 经营分析报告"
+            placeholder="例如 知识库文件同步"
           />
           <span v-if="error" class="field-error">{{ error }}</span>
         </div>

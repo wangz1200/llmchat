@@ -18,7 +18,7 @@ const error = ref('')
 const features = [
   { icon: 'chat', title: '流式问答', desc: '基于知识库检索，逐字输出并标注引用来源' },
   { icon: 'book', title: '知识管理', desc: '文档解析、切片与同步，全流程可追踪' },
-  { icon: 'tasks', title: '任务中心', desc: '解析、同步与报告任务的进度和日志' },
+  { icon: 'tasks', title: '任务中心', desc: '文件同步任务的进度和日志' },
 ]
 
 async function submit() {
@@ -52,7 +52,7 @@ async function submit() {
         <span class="brand-mark">成</span>
         <div>
           <div class="brand-name">成果报告AI助手</div>
-          <div class="brand-sub">智能问答与报告生成平台</div>
+          <div class="brand-sub">智能问答与知识管理平台</div>
         </div>
       </div>
 
@@ -60,7 +60,7 @@ async function submit() {
         <p class="brand-kicker">知识 · 任务 · 洞察</p>
         <h1>让知识库<br />成为团队的第二大脑</h1>
         <p class="brand-desc">
-          把散落的制度、报告与业务文档集中入库，通过检索增强的流式问答快速找到答案，并把解析、同步、报告生成交给任务中心。
+          把散落的制度、报告与业务文档集中入库，通过检索增强的流式问答快速找到答案，并把文件解析和同步交给任务中心。
         </p>
 
         <ul class="feature-list">

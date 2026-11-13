@@ -1,4 +1,4 @@
-"""启动文件同步和报告生成任务进程。"""
+"""启动文件同步任务进程。"""
 
 from app.task.core.launcher import main
 

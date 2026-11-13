@@ -29,7 +29,6 @@ export const USER_STATUS_LABELS = {
 
 export const TASK_TYPES = [
   { value: 'file.sync', label: '文件同步' },
-  { value: 'report.generate', label: '报告生成' },
 ]
 
 export const TASK_TYPE_LABELS = {

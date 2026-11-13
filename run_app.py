@@ -31,14 +31,12 @@ from app.api import auth as auth_api
 from app.api import chat as chat_api
 from app.api import file as file_api
 from app.api import model as model_api
-from app.api import report as report_api
 from app.api import task as task_api
 from app.api import user as user_api
 
 from app.service.auth import auth as auth_service
 from app.service.chat import chat as chat_service
 from app.service.file import file as file_service
-from app.service.report import report as report_service
 from app.service.task import task as task_service
 from app.service.user import user as user_service
 
@@ -133,7 +131,6 @@ async def lifespan(app: FastAPI):
         chat_service,
         file_service,
         task_service,
-        report_service,
     ]
     for s in services:
         s.init(state)
@@ -144,7 +141,6 @@ async def lifespan(app: FastAPI):
     file_api.init(app)
     model_api.init(app)
     task_api.init(app)
-    report_api.init(app)
     print("[startup] done", flush=True)
     yield
 

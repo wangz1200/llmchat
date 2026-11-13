@@ -154,9 +154,7 @@ export async function* streamChat({
   useKb = true,
   useDb = false,
   deepThinking = false,
-  wikiScore = 0.2,
-  chunkScore = 0.55,
-  filterChunk = false,
+  score = 0.55,
   sessionId = 0,
   signal,
 } = {}) {
@@ -193,9 +191,7 @@ export async function* streamChat({
         model,
         kb: !useDb && Boolean(useKb),
         thinking: Boolean(deepThinking),
-        wiki_score: Number(wikiScore) || 0,
-        chunk_score: Number(chunkScore) || 0,
-        filter_chunk: Boolean(filterChunk),
+        score: Number(score) || 0,
         messages: null,
         db: useDb ? true : null,
       }),
@@ -258,9 +254,10 @@ export async function* streamChat({
       } else if (role === 'tool') {
         events.push({
           type: 'tool',
+          toolCallId: String(item.tool_call_id || item.name || 'tool'),
           name: item.name || 'tool',
           detail: item.content || '',
-          status: item.status === 'running' ? 'running' : 'done',
+          status: item.status === 'running' ? 'running' : item.status === 'cancelled' ? 'stopped' : 'done',
         })
       } else if (role === 'reference') {
         const refs = parseReferences(item.content ?? item.references ?? item.refs ?? item.data)

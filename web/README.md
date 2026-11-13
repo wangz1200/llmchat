@@ -1,6 +1,6 @@
 # 成果报告AI助手 Web
 
-Vue 3 + Vite + Vue Router 前端，提供流式问答工作台和管理后台。登录、问答、文件、报告、任务及用户操作已接入后端；`src/mock/db.js` 目前用于共享列表缓存、枚举和统计，不再提供演示数据。
+Vue 3 + Vite + Vue Router 前端，提供流式问答工作台和管理后台。登录、问答、文件、任务及用户操作已接入后端；`src/mock/db.js` 目前用于共享列表缓存、枚举和统计，不再提供演示数据。
 
 ## 启动与构建
 
@@ -14,7 +14,7 @@ npm run build      # 产物在 web/dist
 npm run preview    # 预览构建产物
 ```
 
-后端应用和任务服务启动方式见[项目 README](../README.md)。同步、报告生成需要 `run_task.py` 持续运行。
+后端应用和任务服务启动方式见[项目 README](../README.md)。文件同步需要 `run_task.py` 持续运行。
 
 ## 接口地址与登录
 
@@ -42,7 +42,6 @@ VITE_API_BASE=http://127.0.0.1:21000
 | `#/admin/overview` | 概览 | 用户、知识、任务与会话数据概览 |
 | `#/admin/users` | 用户管理 | 搜索、分页、新建、编辑、重置密码、删除 |
 | `#/admin/knowledge` | 知识管理 | 上传、同步选项、Wiki 摘要、正文片段预览、原文件下载、删除 |
-| `#/admin/reports` | 报告管理 | 正文和模板管理、报告任务创建、DOCX 下载 |
 | `#/admin/tasks` | 任务管理 | 列表自动刷新、执行、重置、删除、任务参数和阶段日志 |
 
 用户管理仅使用后端支持的用户名、显示名、密码和备注；暂不展示角色、启停、邮箱和会话统计。知识管理暂不显示文件大小、存储占用及向量化指标。
@@ -62,10 +61,11 @@ VITE_API_BASE=http://127.0.0.1:21000
 ## 请求与状态约定
 
 - 文件列表字段含 `file_wiki`，摘要直接使用数据库中的已有内容；下载通过 `GET /file/download?file_id=`。
-- 任务类型为 `file.sync`、`report.generate`，状态为 `waitting`、`running`、`finished`、`error`；刷新时同步更新当前任务及日志，并继续获取超过单页上限的记录。
-- 问答通过 `GET /model/list` 获取可用的 `llm` 模型。知识问答可设置 `wiki_score`、`chunk_score`、`filter_chunk` 和思考模式。`filter_chunk=false` 按文件筛选资料，`true` 按片段筛选。
+- 任务类型为 `file.sync`，状态为 `waitting`、`running`、`finished`、`error`；刷新时同步更新当前任务及日志，并继续获取超过单页上限的记录。
+- 问答通过 `GET /model/list` 获取可用的 `llm` 模型。知识问答保留模型、知识库开关、思考模式和检索阈值（`score`）；已移除 Wiki 阈值和片段筛选开关，请求不再提交 `wiki_score`、`filter_chunk`。新后台由 `create_agent` 分轮调用检索、审阅工具，统一按文件筛选关联性。
 - 数据问答页面提交 `kb: false` 和 `db: true`。通过接口发起数据库查询时，`db` 需要传入数据源 ID。每页结果表格使用后端默认的 `50000` 字符上限。两种问答默认使用后端的 `32000` 输出 token 上限，接口调用方可通过 `max_tokens` 覆盖。
 - SSE 支持 `assistant`、`tool`、`reference` 消息；收到完成帧或 `[DONE]` 才按成功结束。提前断流、显式错误会显示失败，停止生成会取消请求并释放响应流。
+- 知识问答显示“检索知识库”“审阅相关资料”“回答问题”进度，按 `tool_call_id` 更新同一次调用，并保留多次检索、审阅记录。实时消息和历史记录均隐藏分析进度（`analyze`、`prepare`、旧版 `model`）；历史记录保留工具与回答的完成、失败和取消状态，请求失败或停止后，运行中的进度标记同步结束。
 - 用户编辑可清空备注；未提交密码时保留原密码。
 - Redis 队列与数据库审计字段保持 `created_by`、`created_at`；部分查询接口使用 `user_id`、`datetime` 别名，页面按接口映射。
 
@@ -79,13 +79,13 @@ web/
     ├── main.js
     ├── App.vue             # 路由出口和全局 Toast
     ├── router/index.js     # 路由和登录守卫
-    ├── api/                # auth、chat、file、model、report、task、user 请求
+    ├── api/                # auth、chat、file、model、task、user 请求
     ├── mock/db.js          # 共享缓存、枚举和统计
     ├── layouts/AdminLayout.vue
     ├── views/
     │   ├── LoginView.vue
     │   ├── ChatView.vue
-    │   └── admin/          # Overview、Users、Knowledge、Reports、Tasks
+    │   └── admin/          # Overview、Users、Knowledge、Tasks
     ├── components/         # 弹窗、抽屉、分页、状态、文件 Markdown 等
     ├── composables/useToast.js
     ├── utils/              # 格式化、Markdown、登录态
@@ -102,6 +102,8 @@ node test/frontend_sync_options.mjs
 npm run build --prefix web
 ```
 
-本地回归覆盖 SSE 分包、断流和取消、任务刷新竞态、Wiki 映射、CSV 拒绝、用户接口及同步弹窗参数。`test/` 当前被 Git 忽略，新的检出环境需另行提供测试脚本。
+本地回归覆盖 SSE 分包、断流和取消、新知识工具的调用 ID、失败及停止收尾、历史状态恢复、任务刷新竞态、Wiki 映射、CSV 拒绝、用户接口及同步弹窗参数。`test/` 当前被 Git 忽略，新的检出环境需另行提供测试脚本。
+
+`test/frontend_kb_browser.mjs` 使用本地模拟 SSE 检查设置、连续检索和审阅、引用弹窗、失败、停止及移动布局；运行时依次传入 Playwright 包目录和 Chrome/Edge 可执行文件路径，不连接真实后台。
 
 `node test/frontend_live_fixed.mjs` 会连接真实 oversea.dev 服务，创建并清理临时账号，核验用户、文件和任务接口；执行前检查脚本中的地址。详细变更与验证记录见[工作日志](../工作日志.md)。

@@ -5,7 +5,6 @@ import ChatView from '@/views/ChatView.vue'
 import LoginView from '@/views/LoginView.vue'
 import KnowledgeView from '@/views/admin/KnowledgeView.vue'
 import OverviewView from '@/views/admin/OverviewView.vue'
-import ReportsView from '@/views/admin/ReportsView.vue'
 import TasksView from '@/views/admin/TasksView.vue'
 import UsersView from '@/views/admin/UsersView.vue'
 import { isAuthed } from '@/utils/auth'
@@ -55,16 +54,10 @@ const routes = [
         meta: { title: '知识管理', desc: '上传和同步文档，管理知识库片段。' },
       },
       {
-        path: 'reports',
-        name: 'reports',
-        component: ReportsView,
-        meta: { title: '报告管理', desc: '查看报告生成任务产出的草稿，按名称、类型与状态筛选。' },
-      },
-      {
         path: 'tasks',
         name: 'tasks',
         component: TasksView,
-        meta: { title: '任务管理', desc: '查看解析、同步与报告任务的执行情况。' },
+        meta: { title: '任务管理', desc: '查看文件同步任务的执行情况。' },
       },
     ],
   },
@@ -89,7 +82,7 @@ router.afterEach((to) => {
   const title = to.meta.title
   document.title = title
   ? `${title} · 成果报告AI助手`
-  : '成果报告AI助手 · 智能问答与报告生成平台'
+  : '成果报告AI助手 · 智能问答与知识管理平台'
 })
 
 export default router

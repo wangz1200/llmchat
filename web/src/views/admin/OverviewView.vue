@@ -193,7 +193,7 @@ const quickActions = [
         <div class="card-head">
           <div>
             <div class="card-title">最近任务</div>
-            <div class="card-sub">解析、同步与报告任务</div>
+            <div class="card-sub">文件同步任务</div>
           </div>
           <button class="link-btn" type="button" @click="router.push('/admin/tasks')">全部</button>
         </div>

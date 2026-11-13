@@ -30,9 +30,6 @@ class Vector:
     def search(self, *args, **kwargs):
         raise NotImplementedError
 
-    def search_all(self, *args, **kwargs):
-        raise NotImplementedError
-
     def insert(self, *args, **kwargs, ):
         raise NotImplementedError
 
@@ -167,51 +164,6 @@ class Milvus(Vector):
                     "distance": h.get("distance")
                 })
         return data
-
-    def search_all(
-            self,
-            emb: list[float],
-            collection: str = "default",
-            fields: list[str] | None = None,
-            filter_: str | None = None,
-            metric_type: str = "COSINE",
-            score: float = 0.5,
-            nprobe: int | None = None,
-    ) -> list[dict]:
-        """迭代检索单个向量的全部匹配结果，结束或失败时释放迭代器。"""
-        params = {
-            "radius": score,
-            "range_filter": 0 if metric_type.lower() == "l2" else 1,
-        }
-        if nprobe is not None:
-            params["nprobe"] = nprobe
-        iterator = self.client.search_iterator(
-            collection_name=collection,
-            data=[emb],
-            anns_field="embedding",
-            filter=filter_ or "",
-            output_fields=fields,
-            search_params={
-                "metric_type": metric_type,
-                "params": params,
-            },
-            batch_size=1000,
-            limit=-1,
-        )
-        try:
-            data = []
-            while True:
-                hits = iterator.next()
-                if not hits:
-                    break
-                data.extend({
-                    **hit["entity"],
-                    "id": hit["id"],
-                    "distance": hit["distance"],
-                } for hit in hits)
-            return data
-        finally:
-            iterator.close()
 
     def hybrid(
             self,
