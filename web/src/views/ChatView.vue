@@ -55,6 +55,10 @@ const confirmOpen = ref(false)
 const toolLabels = {
   search_knowledge: '检索知识库',
   review_knowledge: '审阅相关资料',
+  sql_knowledge: '查询知识库数据',
+  list_knowledge_table: '查看数据表',
+  describe_knowledge_table: '查看表结构',
+  execute_knowledge_sql: '查询知识库数据',
   wiki: '检索 Wiki',
   search: '检索知识库',
   catalog: '读取数据表目录',
@@ -596,9 +600,9 @@ onBeforeUnmount(() => {
     <aside class="chat-side" :class="{ open: sidebarOpen }">
       <div class="chat-side-head">
         <button class="brand brand-button" type="button" @click="router.push('/admin/overview')">
-          <span class="brand-mark">成</span>
+          <span class="brand-mark">AI</span>
           <span class="brand-text">
-            <span class="brand-name">成果报告AI助手</span>
+            <span class="brand-name">AI助手</span>
             <span class="brand-sub">智能问答工作台</span>
           </span>
         </button>
@@ -737,7 +741,7 @@ onBeforeUnmount(() => {
 
             <div class="message-main">
               <div v-if="message.role === 'assistant'" class="message-meta">
-                <span class="strong">成果报告AI助手</span>
+                <span class="strong">AI助手</span>
                 <StatusBadge v-if="message.status === 'streaming'" tone="amber">生成中</StatusBadge>
                 <StatusBadge v-else-if="message.status === 'stopped'" tone="gray">已停止</StatusBadge>
                 <StatusBadge v-else-if="message.status === 'error'" tone="red">生成失败</StatusBadge>
@@ -779,11 +783,12 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="markdown-body" v-html="renderAnswer(message.content)"></div>
-                <div v-if="message.refs?.length" class="answer-references">
-                  <div class="answer-references-head">
+                <details v-if="message.refs?.length" class="answer-references">
+                  <summary class="answer-references-head">
                     <span class="answer-references-label">引用资料</span>
                     <span class="answer-references-count">{{ message.refs.length }} 个文件</span>
-                  </div>
+                    <AppIcon class="answer-references-arrow" name="chevronDown" :size="14" />
+                  </summary>
                   <div class="answer-references-list">
                     <button
                       v-for="(ref, index) in message.refs"
@@ -797,7 +802,7 @@ onBeforeUnmount(() => {
                       <span class="answer-reference-name">{{ ref.name || '未命名资料' }}</span>
                     </button>
                   </div>
-                </div>
+                </details>
                 <span v-if="message.status === 'streaming' && message.id === lastAssistantId" class="typing-caret"></span>
 
                 <div class="message-actions">
@@ -1672,8 +1677,6 @@ onBeforeUnmount(() => {
 }
 
 .answer-references {
-  display: grid;
-  gap: 9px;
   margin-top: 16px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -1686,6 +1689,28 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.answer-references-head::-webkit-details-marker {
+  display: none;
+}
+
+.answer-references-head:focus-visible {
+  outline: 2px solid var(--teal-500);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.answer-references-arrow {
+  flex: none;
+  color: var(--ink-400);
+  transition: transform 0.16s var(--ease);
+}
+
+.answer-references[open] .answer-references-arrow {
+  transform: rotate(180deg);
 }
 
 .answer-references-label {
@@ -1695,6 +1720,7 @@ onBeforeUnmount(() => {
 }
 
 .answer-references-count {
+  margin-left: auto;
   padding: 2px 7px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -1707,6 +1733,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 6px;
+  margin-top: 9px;
 }
 
 .answer-reference {

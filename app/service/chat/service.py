@@ -77,12 +77,12 @@ class ChatService:
             raise RuntimeError("ChatService 尚未初始化")
         model = self.state.lm[llm]
         config = self.state.config.lm[llm] if self.state.config else None
-        family = str(
-            getattr(config, "family", "qwen") or "qwen"
+        provider = str(
+            getattr(config, "provider", "qwen") or "qwen"
         ).strip().lower()
-        to_model = getattr(model, f"to_{family}", None)
+        to_model = getattr(model, f"to_{provider}", None)
         if not callable(to_model):
-            raise ValueError(f"模型 family 不支持: {family}")
+            raise ValueError(f"模型 provider 不支持: {provider}")
         self._ensure_session(
             session_id=session_id,
             user_id=user_id,

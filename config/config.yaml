@@ -4,9 +4,9 @@ root:
 
 server:
   host: 0.0.0.0
-  port: 21000
-  secret_key: 0123456789_0123456789_0123456789
-  token_key: 0123456789_0123456789_0123456789
+  port: 20000
+  secret_key: 5fa3f65b646632c189cf5f122b42d21a9e62cc4ff1cde650
+  token_key: 5fa3f65b646632c189cf5f122b42d21a9e62cc4ff1cde650
   
 
 dao:
@@ -16,11 +16,11 @@ dao:
   port: 5432
   user: root
   password: root
-  name: oversea
+  name: llmchat
 
 
 vector:
-    name: oversea
+    name: llmchat
     local: True
     type: milvus
     use_gpu: True
@@ -45,15 +45,14 @@ graph:
   port: 7687
   user: neo4j
   password: neo4j@123
-  name: oversea
+  name: llmchat
 
 
 redis:
   host: 192.168.255.14
   port: 6379
   password: gxAI!@3456
-  name: oversea
-
+  name: llmchat
 
 embedder:
   type: remote
@@ -78,16 +77,36 @@ reranker:
 lm:
   - type: llm
     name: llm
-    family: qwen
+    provider: qwen
     model: gxllm
     url: http://10.133.95.100:9102/v1
     key: gxllm-5e6do9i4x04nsd
     max_tokens: 32768
-    temperature: 0
+    temperature: 0.6
+
+  - type: vlm
+    name: vlm
+    provider: qwen
+    model: gxllm
+    url: http://10.133.95.100:9102/v1
+    key: gxllm-5e6do9i4x04nsd
+    max_tokens: 32768
+    temperature: 0.6
 
   - type: llm
     name: qwen3_5-122b-a10b-ali
-    family: qwen
+    provider: qwen
+    model: qwen3.5-122b-a10b
+    url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    key: sk-989b8440569d4085872b19e42ca4757b
+    max_tokens: 32768
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+
+  - type: vlm
+    name: qwen3_5-122b-a10b-ali-vlm
+    provider: qwen
     model: qwen3.5-122b-a10b
     url: https://dashscope.aliyuncs.com/compatible-mode/v1
     key: sk-989b8440569d4085872b19e42ca4757b
@@ -98,30 +117,10 @@ lm:
 
   - type: llm
     name: deepseek-flash
-    family: deepseek
+    provider: deepseek
     model: deepseek-flash
     url: https://api.deepseek.com
     key: sk-06a70dff61d645fc97163226a4386146
-    max_tokens: 32768
-    temperature: 0.6
-    top_p: 0.95
-    top_k: 20
-
-  - type: vlm
-    name: vlm
-    family: qwen
-    model: gxllm
-    url: http://10.133.95.100:9102/v1
-    key: gxllm-5e6do9i4x04nsd
-    max_tokens: 32768
-    temperature: 0
-
-  - type: vlm
-    name: qwen3_5-122b-a10b-ali-vlm
-    family: qwen
-    model: qwen3.5-122b-a10b
-    url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    key: sk-989b8440569d4085872b19e42ca4757b
     max_tokens: 32768
     temperature: 0.6
     top_p: 0.95
@@ -129,7 +128,7 @@ lm:
 
   - type: vlm
     name: deepseek-flash-vlm
-    family: deepseek
+    provider: deepseek
     model: deepseek-flash
     url: https://api.deepseek.com
     key: sk-06a70dff61d645fc97163226a4386146
@@ -137,8 +136,8 @@ lm:
     temperature: 0.6
     top_p: 0.95
     top_k: 20
-    
 
+    
 domain:
   kb_url: http://127.0.0.1/kb/check
   db_url: http://127.0.0.1/db/check

@@ -62,8 +62,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "-c",
         "--config",
-        default=os.getenv("CONFIG_PATH", "./config/config.oversea.yaml"),
-        help="配置文件路径，默认读取 CONFIG_PATH 或 ./config/config.oversea.yaml",
+        default=os.getenv("CONFIG_PATH", "./config/config.yaml"),
+        help="配置文件路径，默认读取 CONFIG_PATH 或 ./config/config.yaml",
     )
     parser.add_argument(
         "-w",
@@ -97,7 +97,7 @@ if __name__ == "__main__":
 
 
 # 加载配置
-CONFIG_FILE = os.getenv("CONFIG_PATH", "./config/config.oversea.yaml")
+CONFIG_FILE = os.getenv("CONFIG_PATH", "./config/config.yaml")
 CONFIG = Config.load_from_yaml(file_path=CONFIG_FILE)
 CONFIG.root.path = str(Path(__file__).parent.absolute())
 

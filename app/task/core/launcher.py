@@ -19,7 +19,11 @@ def parse_args(
         argv: list[str] | None = None,
 ) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="启动独立 Redis 任务进程")
-    parser.add_argument("-c", "--config", required=True, help="主服务使用的 YAML 配置文件")
+    parser.add_argument(
+        "-c", "--config",
+        default=os.getenv("CONFIG_PATH", str(ROOT / "config" / "config.yaml")),
+        help="主服务使用的 YAML 配置文件，默认读取 CONFIG_PATH 或 config/config.yaml",
+    )
     parser.add_argument("--type", dest="task_type", choices=["file.sync"], default="file.sync", help="任务类型，默认文件同步")
     parser.add_argument("--concurrency", type=int, default=1, help="同类任务跨进程的全局并发上限，默认 1")
     parser.add_argument("--sync-concurrency", type=int, help="文件同步并发上限，覆盖 --concurrency")

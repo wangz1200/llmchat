@@ -17,7 +17,7 @@ def list_models_req(
             "name": name,
             "model": config.model,
             "type": config.type,
-            "family": config.family,
+            "provider": config.provider,
         }
         for name, config in state.config.lm.items()
         if name in state.lm

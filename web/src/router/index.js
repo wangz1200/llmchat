@@ -81,8 +81,8 @@ router.beforeEach((to) => {
 router.afterEach((to) => {
   const title = to.meta.title
   document.title = title
-  ? `${title} · 成果报告AI助手`
-  : '成果报告AI助手 · 智能问答与知识管理平台'
+  ? `${title} · AI助手`
+  : 'AI助手 · 智能问答与知识管理平台'
 })
 
 export default router

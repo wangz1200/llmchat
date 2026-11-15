@@ -313,7 +313,7 @@ def get_sync_options_req() -> Result:
             item = {
                 "name": name,
                 "model": model.model,
-                "family": model.family,
+                "provider": model.provider,
             }
             if model.type == "llm":
                 llm_models.append(item)

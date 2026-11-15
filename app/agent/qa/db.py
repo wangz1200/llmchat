@@ -176,8 +176,8 @@ class DbAgent:
             if self.state.config 
             else None
         )
-        family = str(getattr(config, "family")).strip().lower()
-        model = getattr(llm, f"to_{family}")(
+        provider = str(getattr(config, "provider")).strip().lower()
+        model = getattr(llm, f"to_{provider}")(
             thinking=thinking,
             temperature=temperature,
             max_tokens=max_tokens,

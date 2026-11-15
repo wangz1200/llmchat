@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "LLMChat 前端：流式问答与用户 / 知识 / 任务管理后台（Vue 3 + Vite）",
+  "description": "AI助手前端：流式问答与用户 / 知识 / 任务管理后台（Vue 3 + Vite）",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

@@ -49,9 +49,9 @@ async function submit() {
   <div class="login-page">
     <section class="login-brand">
       <div class="brand-top">
-        <span class="brand-mark">成</span>
+        <span class="brand-mark">AI</span>
         <div>
-          <div class="brand-name">成果报告AI助手</div>
+          <div class="brand-name">AI助手</div>
           <div class="brand-sub">智能问答与知识管理平台</div>
         </div>
       </div>
@@ -75,7 +75,7 @@ async function submit() {
       </div>
 
       <div class="brand-foot">
-        <span>© 2026 成果报告AI助手</span>
+        <span>© 2026 AI助手</span>
         <span class="mono">版本 0.1.0</span>
       </div>
     </section>

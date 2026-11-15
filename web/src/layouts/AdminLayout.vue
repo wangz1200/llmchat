@@ -67,9 +67,9 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
   <div class="shell">
     <aside class="sidebar" :class="{ open: mobileOpen }">
       <div class="brand">
-        <div class="brand-mark">成</div>
+        <div class="brand-mark">AI</div>
         <div class="brand-text">
-          <div class="brand-name">成果报告AI助手</div>
+          <div class="brand-name">AI助手</div>
           <div class="brand-sub">管理与问答平台</div>
         </div>
       </div>

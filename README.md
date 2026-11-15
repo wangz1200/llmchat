@@ -10,7 +10,7 @@
 - 数据问答支持多轮追问、按数据库方言生成只读 SQL 和分页查询
 - 文件上传、解析、Wiki 提取、父子切片和向量同步；同步前可选择模型及处理参数
 - 独立 Redis 任务服务，处理文件同步并实施跨进程全局限流
-- PDF 直接转换为保留页面布局的语义 HTML，支持文字、表格、图片提取和跨页自然段衔接
+- 新解析模块使用 Docling 将 PDF 导出为结构化 JSON，保留文档结构与媒体引用；文件同步流程待切换到新接口
 - Milvus 向量检索，知识问答使用正文检索阈值，Wiki 摘要保留用于知识管理
 - Vue 3 Web 前端：真实登录、问答、知识管理、任务管理、用户管理
 
@@ -23,45 +23,41 @@
 - Redis
 - Milvus
 - Embedding、Reranker、LLM/VLM 服务
-- Pandoc（项目已提供 `script/pandoc`，应用及任务启动入口按 Windows/Linux 设置路径）
-- 文件解析依赖 PyMuPDF（`fitz`）、`python-docx` 等 Python 库；PDF 转 HTML 使用 PyMuPDF 直接解析
+- Docling（`python -m pip install -r requirements-docling.txt`），应用和任务进程使用同一 Python 环境
+- 旧版解析器 `parser_v1` 使用 Pandoc、PyMuPDF（`fitz`）、`python-docx` 等 Python 库；项目已提供 `script/pandoc`
 - Node.js 20.19+ 或 22.12+（前端）
 
 ### 配置
 
-配置文件位于 `config/`：
-
-- `config.oversea.dev.yaml`：海外开发环境配置（默认端口 `21000`）
-- `config.audit.dev.yaml`：审计局开发环境配置
-- `config.gx.dev.yaml`：GX / 共享财务开发环境配置（默认端口 `20000`）
+项目主配置为 `config/config.yaml`，应用默认端口为 `20000`。主服务和任务进程默认使用该文件，也可通过 `CONFIG_PATH` 或 `--config` 指定其他配置。
 
 配置包含数据库、Redis、Milvus 和模型服务凭据，请勿提交真实密钥。
 
-启动时请显式指定实际存在的配置文件。模型参数使用 `lm` 下的 `name` 别名；`type: llm` 用于内容提取，`type: vlm` 用于图片识别。海外开发配置已包含 `deepseek-flash-vlm`。修改模型配置后，需要重启应用和任务服务；知识管理的模型选项从运行中的服务读取。
+模型参数使用 `lm` 下的 `name` 别名，`provider` 指定模型接口类型；`type: llm` 用于内容提取，`type: vlm` 用于图片识别。修改模型配置后，需要重启应用和任务服务；知识管理的模型选项从运行中的服务读取。
 
 ### 启动后端
 
 ```bash
-python run_app.py --config ./config/config.gx.dev.yaml --workers 1
+python run_app.py --config ./config/config.yaml --workers 1
 ```
 
 通过环境变量指定配置：
 
 ```powershell
-$env:CONFIG_PATH = ".\config\config.gx.dev.yaml"
+$env:CONFIG_PATH = ".\config\config.yaml"
 python run_app.py
 ```
 
 开发调试：
 
 ```bash
-python run_app.py --config ./config/config.gx.dev.yaml --workers 1 --debug
+python run_app.py --config ./config/config.yaml --workers 1 --debug
 ```
 
 覆盖应用端口：
 
 ```bash
-python run_app.py --config ./config/config.gx.dev.yaml --port 20000
+python run_app.py --config ./config/config.yaml --port 20000
 ```
 
 ### 独立任务进程
@@ -90,20 +86,20 @@ app/agent/
 └─ file.py                SyncFileAgent：文件解析、提取和同步
 ```
 
-Agent 统一在构造函数中接收业务输入和运行配置。`KbAgent` 使用 `langchain.agents.create_agent` 注册 `search_knowledge`、`review_knowledge` 两个类工具，通过 `KbState` 传递检索结果和审阅状态；其他 Agent 的图节点与条件路由只接收各自的 state，不通过 `partial` 传递额外配置。Agent 内的辅助函数统一使用成员方法。执行时调用无参的 `KbAgent.chat()`、`DbAgent.chat()` 或 `SyncFileAgent.run()`。
+Agent 统一在构造函数中接收业务输入和运行配置。`KbAgent` 使用 `langchain.agents.create_agent` 注册知识检索、资料审阅和三个知识库数据查询工具，通过 `KbState` 传递检索资料、表结构及查询结果；其他 Agent 的图节点与条件路由只接收各自的 state，不通过 `partial` 传递额外配置。Agent 内的辅助函数统一使用成员方法。执行时调用无参的 `KbAgent.chat()`、`DbAgent.chat()` 或 `SyncFileAgent.run()`。
 
 `SyncFileAgent` 是独立业务 Agent。模型、文件范围、切片和向量集合等参数保存在实例属性中，`SyncFileState` 只传递文件内容、提取结果、切片及最终结果等节点数据。图按校验 → 解析 → Wiki → 正文 → 图片 → 表格 → 切片 → 事务写库 → 向量同步 → 完成执行。`SyncFileTask` 读取任务参数并创建 Agent；Worker 负责队列消费、最终状态和并发限制。API 也可直接使用该 Agent。底层格式转换和数据库、向量库访问复用现有基础组件；直接构造 Agent 时，`vector=""` 可跳过向量节点，`type_` 控制提取类型。
 
 同步 Agent 的节点通过 `TaskProgress` 记录开始、完成及失败，并在同一事务内追加 `task_log`、更新 `task.status` 和 `task.remark`。`task_id=0` 时不写任务日志和状态。提取异常向上传递，任务标记为 `error`；Wiki 提取失败不会继续写库并误报成功。
 
 ```bash
-python run_task.py --config ./config/config.gx.dev.yaml
+python run_task.py --config ./config/config.yaml
 ```
 
 默认文件同步的全局上限为 1，启动一个执行进程。设置上限时，启动入口自动拉起对应数量的进程：
 
 ```bash
-python run_task.py --config ./config/config.gx.dev.yaml --concurrency 2
+python run_task.py --config ./config/config.yaml --concurrency 2
 ```
 
 任务类型为 `file.sync`，也可显式传入 `--type file.sync`。
@@ -161,8 +157,7 @@ npm run build
 
 | 服务 | 配置 | 端口 |
 | --- | --- | --- |
-| 主服务（GX / 共享财务） | `config.gx.dev.yaml` | `20000` |
-| 主服务（海外） | `config.oversea.dev.yaml` | `21000` |
+| 主服务 | `config/config.yaml` | `20000` |
 | 前端开发服务 | `web/vite.config.js` | `5174` |
 
 实际端口以配置文件为准。
@@ -183,7 +178,7 @@ Authorization: Bearer <token>
 | Chat | `GET /chat/session/id` | 创建会话 ID |
 | Chat | `GET /chat/session/list` | 查询会话（含 `session_summary`） |
 | Chat | `GET /chat/log`、`GET /chat/log/list` | 查询聊天日志 |
-| Model | `GET /model/list` | 返回当前可用模型的配置别名 `name`、模型标识 `model`、类型 `type` 和 `family` |
+| Model | `GET /model/list` | 返回当前可用模型的配置别名 `name`、模型标识 `model`、类型 `type` 和 `provider` |
 | File | `POST /file` | 上传文件 |
 | File | `GET /file/list` | 文件列表 |
 | File | `GET /file/chunk?file_id=` | 查询文件片段，支持按类型和父块筛选 |
@@ -279,32 +274,41 @@ public/files/{file_id}/
 
 直接使用 `SyncFileAgent` 时，`type_` 省略或传空表示全部类型：`file.wiki`、`file.text`、`file.image`、`file.table`。`POST /file/parse` 和 `POST /file/sync` 仍保留，知识管理页面通过任务队列完成同步，已移除独立“重新解析”“同步向量”按钮。
 
-### PDF 转 HTML 与 Markdown
+### PDF 转结构化 JSON
 
-生产入口为 `app/shared/file/parser.py` 的 `convert_pdf_to_html`，通用入口 `convert_file_to_html` 的 PDF 分支使用同一实现：
+新入口为 `app/shared/file/parser.py` 中的 `convert_pdf_to_json(file_path, save_path=None, *, vlm=None, page_range=DEFAULT_PAGE_RANGE) -> dict`：
 
-- 通过 PyMuPDF 直接解析 PDF，保留每页尺寸及文本、表格、图片的位置；
-- 文字保留为 HTML 文本，识别到的表格输出为原生 `<table>`，图片保存到输出 HTML 同目录的 `media/`；
-- 识别到的矢量图形以 PNG 保存，输出默认不包含 SVG；
-- 保留 `vlm` 图片描述及 `image_base_url` 参数；
-- Markdown 转换根据缩进、行距、字号和段落编号恢复自然段，仅对分页处疑似被截断的末段与首段进行衔接；
-- HTML 保留页码用于页面展示，Markdown 过滤识别出的页脚页码；中文续行不额外插入空格，英文续行保留词间空格。
-
-转换示例（在项目根目录执行，HTML、Markdown 共用相对媒体路径）：
+- 仅接收本地 PDF；默认保存为源文件同目录的同名 `.json`，也可指定输出路径；
+- 省略 `vlm` 或传入 `None` 时，使用 Docling 标准 PDF 转换管线，保留默认的版面分析、表格识别和 OCR 行为；
+- 传入 `VLM` 时使用 Docling 内置 `VlmPipeline`，经 `ApiVlmEngineOptions` 调用传入视觉模型的远程接口；按页发送图像，并将模型的带坐标 HTML 输出转换为原生 `DoclingDocument` JSON；
+- 保留页面图像与图片，保存至 JSON 同目录的 `<JSON文件名>_media/`，JSON 中使用相对路径引用，避免嵌入大段 Base64；
+- 返回保存后的 JSON 对应的 `dict`，可继续用于分块；中文直接写入 UTF-8；
+- 源文件、输入格式和输出扩展名会先校验；Docling 转换异常直接传播，解析未完整成功时抛出异常；
+- `vlm` 接收项目的 `VLM` 对象，使用其 `url`、`key`、`model`、`max_tokens`；接口需兼容图像输入，按 Docling 的 Chandra HTML 协议输出布局块。协议名称不代表使用 Chandra 模型，实际模型由 `vlm.model` 决定；
+- `page_range` 使用从 1 开始的闭区间，默认转换全文。VLM 模式下每次请求处理一页，远程请求超时为 120 秒；
+- 层级、阅读顺序和坐标来自所选管线的解析结果；VLM 模式的坐标并非原 PDF 的精确字体几何信息。
 
 ```python
-from pathlib import Path
-from app.shared.file.parser import convert_html_to_markdown_list, convert_pdf_to_html
+from app.shared.file.parser import convert_pdf_to_json
+from app.state import Config
 
-output = Path("tmp/pdf2html_output/parser_test")
-html = convert_pdf_to_html("public/files/0/0.pdf", save_path=output / "0.html")
-paragraphs = convert_html_to_markdown_list(html)
-(output / "0-merged.md").write_text("\n\n".join(paragraphs), encoding="utf-8")
+data = convert_pdf_to_json(
+    file_path="public/files/0/0.pdf",
+    save_path="output/document.json",
+)
+
+config = Config.load_from_yaml("config/config.yaml")
+vlm = config.lm["deepseek-flash-vlm"].create()
+
+data = convert_pdf_to_json(
+    file_path="public/files/0/0.pdf",
+    save_path="output/document.json",
+    vlm=vlm,
+    page_range=(1, 1),
+)
 ```
 
-PDF 通常不包含明确的自然段标记，段落恢复和跨页衔接依据版面规则判断；复杂排版仍需人工核对。扫描型 PDF 的正文识别需结合 OCR 或 VLM。
-
-图片地址统一使用 `/file/{file_id}/media/{name}`，保留服务地址占位符供接口替换，避免 `/media/media/` 和占位符被 URL 拼接截断。重新解析 PDF 时会覆盖同名位图、矢量图输出，防止复用旧图片。原 `dev/` 解析原型已不作为运行入口，生产流程见 `app/agent/file.py`。
+当前新模块只提供这个转换函数。`SyncFileAgent` 仍调用旧 HTML 接口，需要在后续 JSON 分块入库流程中适配。
 
 ### 父子切片
 
@@ -333,9 +337,9 @@ overlap    = 30
 
 `KbAgent` 使用 `langchain.agents.create_agent`，按模型调用 → 工具执行 → 模型继续回答的循环运行：
 
-1. 将当前问题和会话中的用户、助手正文交给模型，结合历史理解追问。闲聊可直接回复，涉及业务事实时先检索，再在下一轮审阅；提示词要求每轮最多调用一个工具。
-2. `app/agent/qa/tool.py` 的 `SearchKnowledge` 按 `score` 独立检索正文、图片或表格，调用 `search` 时显式设置 `limit=16384`，单次最多召回这些候选片段；命中子块后回溯父块并去重，生成 `{file_id: XML}`，通过 `Command` 写入 `KbState.search_files`、`search_query`，清空旧 `reviewed_file_ids`，将 `status_code` 设为 `searched`。工具消息只返回数量，不将原始 XML 加入主模型上下文。
-3. `app/agent/qa/tool.py` 的 `ReviewKnowledge` 通过 `ToolRuntime` 读取检索结果。按完整文件累计，超过 `100000` 个 XML 字符即组成一个审阅窗口，最后不足的窗口也会处理。模型严格返回相关 `file_id` 的 JSON 代码块，保留弱关联；格式或 ID 无效时直接报错，不重试、不兜底。
+1. 将当前问题和会话中的用户、助手正文交给模型，结合历史理解追问。闲聊可直接回复；文档内容问题先检索，再在下一轮审阅；文件信息和知识库统计问题使用数据表查询工具。提示词要求每轮最多调用一个工具。
+2. `app/agent/qa/tool.py` 的 `SearchKnowledge` 由主模型结合当前问题和对话历史填写 `query`，补全指代、省略及用户明确的条件，保留本轮查询范围。工具按 `score` 独立检索正文、图片或表格，调用 `search` 时显式设置 `limit=16384`，单次最多召回这些候选片段；命中子块后回溯父块并去重，生成 `{file_id: XML}`，通过 `Command` 写入 `KbState.search_files`、`search_query`，清空旧 `reviewed_file_ids`，将 `status_code` 设为 `searched`。工具消息只返回数量，不将原始 XML 加入主模型上下文。
+3. `app/agent/qa/tool.py` 的 `ReviewKnowledge` 通过 `ToolRuntime` 读取检索结果。按完整文件累计，超过 `100000` 个 XML 字符即组成一个审阅窗口，最后不足的窗口也会处理。仅保留正文能直接支持当前问题或其中某一部分的强相关文件，排除弱关联、间接线索、一般背景和无法确认适用性的资料；模型严格返回强相关 `file_id` 的 JSON 代码块，格式或 ID 无效时直接报错，不重试、不兜底。
 4. 审阅工具将入选 ID 写入 `KbState.reviewed_file_ids`，将 `status_code` 设为 `reviewed`，通过工具消息返回原字典中对应的 XML。主模型据此回答，必要时再次按检索、审阅的顺序补充资料。未完成检索即调用审阅、同轮并行检索与审阅、或检索后跳过审阅直接作答，均直接报错。工具内部的模型筛选输出不会作为回答推送。
 5. SSE 保留回答、思考、工具进度及引用消息。知识问答记录检索、审阅和回答进度，开始输出回答正文时进入 `answer` 阶段；工具调用由主模型判断，不单独展示或记录分析进度。多次检索的引用按文件合并、片段去重并按 ID 排序。
 
@@ -356,6 +360,18 @@ overlap    = 30
 ```
 
 前端将引用渲染为可点击的下载卡片，并提供正文片段查看。
+
+### 知识库数据问答
+
+文件信息、知识文件数量、格式分布和片段统计通过三个独立工具完成，工具均位于 `app/agent/qa/tool.py`：
+
+1. `ListKnowledgeTable`（`list_knowledge_table`）：查看当前知识库的 `file`、`file_chunk` 表及描述，写入 `KbState.sql_tables`。
+2. `DescribeKnowledgeTable`（`describe_knowledge_table`）：按表名获取字段、类型、备注、主键及关联关系，写入 `KbState.sql_schemas`，同一轮可以补充其他表的结构。
+3. `ExecuteKnowledgeSql`（`execute_knowledge_sql`）：根据完整问题 `query`、查询主旨 `theme` 和已获取的表结构生成结构化查询计划，再用 SQLAlchemy 构造并执行只读 SQL。问题、主旨、SQL 和结果分别写入 `sql_query`、`sql_theme`、`sql_stmt`、`sql_result`。
+
+必须先查看目录和相关表结构，执行工具只允许使用已描述的表。文件查询限定 `file.type='kb'`，片段通过 `file_id` 关联知识文件；显式文件范围同样适用于数据查询。文件总数使用数据库计数，片段统计区分父子块和类型，不使用向量召回数估算。列表和分组结果每页默认 200 行，`has_more` 标识后续页；总数通过聚合查询获取。数据查询结果直接用于回答，无需调用知识资料审阅工具；失败直接传播，不自动重试。
+
+数据工具不会改写检索、审阅的 `status_code`，可以在同一轮结合文档资料和数据库统计回答。前端分别显示“查看数据表”“查看表结构”“查询知识库数据”，保存调用记录供历史展示。
 
 ## 问答会话与流式响应
 
@@ -416,7 +432,7 @@ python test/finance_qa_test.py
 
 测试脚本会输出 Excel 报告和原始 JSONL；结果文件位于 `doc/共享东分/`。
 
-软件开发组知识库问答测试（使用 `config/config.gx.dev.yaml`、`deepseek-flash`、`kb` 向量库）：
+此前的软件开发组知识库问答测试（使用当时的 GX 开发环境配置、`deepseek-flash`、`kb` 向量库）：
 
 - 原始登记表包含 40 行，按问题文本去重后保留 30 道独立问题，每组保留首次测试结果；
 - 去重结果中 28 道完成回答，2 道因未检索到证据标记为 `no_evidence`；

@@ -222,7 +222,7 @@ class LM:
     key: str
     max_tokens: int
     temperature: float
-    family: str = "qwen"
+    provider: str = "qwen"
 
     def create(self):
         inst = None
@@ -371,7 +371,7 @@ class Config:
                 key=lm_data["key"],
                 max_tokens=lm_data["max_tokens"],
                 temperature=lm_data["temperature"],
-                family=str(lm_data.get("family") or "qwen").strip().lower(),
+                provider=str(lm_data.get("provider") or "qwen").strip().lower(),
             )
             lm_dict[lm.name] = lm
         return cls(
