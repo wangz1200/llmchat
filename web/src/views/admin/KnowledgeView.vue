@@ -49,7 +49,6 @@ function mapFile(row) {
     createdAt: time,
     updatedAt: time,
     remark: String(row.file_remark || ''),
-    wiki: String(row.file_wiki || ''),
   }
 }
 
@@ -130,14 +129,17 @@ const syncForm = reactive({
   chunk_size: 3000,
   split_size: 300,
   overlap: 30,
-  type_: ['file.wiki', 'file.text'],
+  type_: ['file.text'],
 })
 const syncTypes = [
-  { value: 'file.wiki', label: 'Wiki 摘要' },
   { value: 'file.text', label: '正文' },
   { value: 'file.image', label: '图片' },
   { value: 'file.table', label: '表格' },
 ]
+const needsSyncLlm = computed(() => syncForm.type_.some(type => type === 'file.image' || type === 'file.table'))
+const syncOptionsBlocked = computed(() => (
+  (needsSyncLlm.value || Boolean(syncForm.vlm)) && (syncLoading.value || Boolean(syncOptionsError.value))
+))
 
 async function loadSyncOptions() {
   const requestId = ++syncOptionsRequestId
@@ -154,7 +156,6 @@ async function loadSyncOptions() {
     if (syncForm.vlm && !syncModels.vlm_models.some(item => item.name === syncForm.vlm)) {
       syncForm.vlm = ''
     }
-    if (!syncForm.llm) syncOptionsError.value = '当前服务未配置内容提取模型'
   } catch (error) {
     if (requestId === syncOptionsRequestId && syncOpen.value) {
       syncOptionsError.value = error.message || '模型配置加载失败'
@@ -170,7 +171,7 @@ function openSync(file) {
   Object.assign(syncForm, {
     llm: '', vlm: '', rebuild: false, thinking: false, temperature: 0.6,
     chunk_size: 3000, split_size: 300, overlap: 30,
-    type_: ['file.wiki', 'file.text'],
+    type_: ['file.text'],
   })
   syncError.value = ''
   syncModels.llm_models = []
@@ -187,10 +188,10 @@ watch(syncOpen, open => {
 })
 
 async function doSync() {
-  if (syncingId.value || !syncTarget.value || syncLoading.value || syncOptionsError.value) return
+  if (syncingId.value || !syncTarget.value || syncOptionsBlocked.value) return
   syncError.value = ''
-  if (!syncModels.llm_models.some(item => item.name === syncForm.llm)) {
-    syncError.value = '请选择内容提取模型'
+  if (needsSyncLlm.value && !syncModels.llm_models.some(item => item.name === syncForm.llm)) {
+    syncError.value = '请选择图片和表格命名模型'
     return
   }
   if (syncForm.vlm && !syncModels.vlm_models.some(item => item.name === syncForm.vlm)) {
@@ -225,7 +226,7 @@ async function doSync() {
       type: 'file.sync',
       data: {
         file_id: file.id,
-        llm: syncForm.llm,
+        llm: needsSyncLlm.value ? syncForm.llm : '',
         vlm: syncForm.vlm,
         vector: 'kb',
         rebuild: Boolean(syncForm.rebuild),
@@ -536,13 +537,12 @@ async function refresh() {
           <button class="btn btn-ghost btn-sm" type="button" :disabled="syncLoading" @click="loadSyncOptions">重试</button>
         </div>
         <div class="form-grid">
-          <div class="field">
-            <label class="field-label" for="sync-llm">内容提取模型<span class="req">*</span></label>
+          <div v-if="needsSyncLlm" class="field">
+            <label class="field-label" for="sync-llm">图片和表格命名模型<span class="req">*</span></label>
             <select id="sync-llm" v-model="syncForm.llm" class="select" :disabled="syncLoading || Boolean(syncingId)">
               <option value="" disabled>请选择模型</option>
               <option v-for="item in syncModels.llm_models" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
             </select>
-            <span class="field-hint">用于提取 Wiki、图片和表格名称。</span>
           </div>
           <div class="field">
             <label class="field-label" for="sync-vlm">图片识别模型</label>
@@ -584,7 +584,7 @@ async function refresh() {
       </div>
       <template #footer="{ close }">
         <button class="btn btn-ghost" type="button" :disabled="Boolean(syncingId)" @click="close">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="Boolean(syncingId) || syncLoading || Boolean(syncOptionsError)" @click="doSync">{{ syncingId ? '提交中…' : '开始同步' }}</button>
+        <button class="btn btn-primary" type="button" :disabled="Boolean(syncingId) || syncOptionsBlocked" @click="doSync">{{ syncingId ? '提交中…' : '开始同步' }}</button>
       </template>
     </BaseModal>
 
@@ -674,11 +674,6 @@ async function refresh() {
             <dt>备注</dt>
             <dd>{{ current.remark || '—' }}</dd>
           </dl>
-        </div>
-
-        <div v-if="current.wiki" class="detail-section">
-          <div class="detail-heading">Wiki 摘要</div>
-          <div class="wiki-box">{{ current.wiki }}</div>
         </div>
 
         <div class="detail-section">
@@ -1072,17 +1067,6 @@ async function refresh() {
 .detail-heading .muted {
   font-weight: 500;
   font-size: 11px;
-}
-
-.wiki-box {
-  padding: 13px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  color: var(--ink-500);
-  font-size: 12px;
-  line-height: 1.85;
-  white-space: pre-wrap;
 }
 
 .chunk-list {

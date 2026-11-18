@@ -208,7 +208,6 @@ class ChatService:
             llm: str = "llm",
             kb: str | int | list[str | int] | bool | None = None,
             db: str | int | list[str | int] | bool | None = None,
-            wiki_score: float = 0.5,
             score: float = 0.5,
             filter_chunk: bool = True,
             max_tokens: int = 0,

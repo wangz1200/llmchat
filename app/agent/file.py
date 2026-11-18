@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 from functools import partial
 import json
 from pathlib import Path
@@ -14,12 +15,10 @@ from app.service.file.base import FileStore
 from app.service.task.base import TaskProgress
 
 
-FILE_WIKI_TYPE = "file.wiki"
 FILE_TEXT_TYPE = "file.text"
 FILE_IMAGE_TYPE = "file.image"
 FILE_TABLE_TYPE = "file.table"
 FILE_CHUNK_TYPE = (
-    FILE_WIKI_TYPE,
     FILE_TEXT_TYPE,
     FILE_IMAGE_TYPE,
     FILE_TABLE_TYPE,
@@ -33,31 +32,10 @@ class SyncFileState(TypedDict, total=False):
     html: dict[int, str]
     extracted: dict[int, dict[str, Any]]
     chunks: list[dict[str, Any]]
-    wiki_updates: list[dict[str, Any]]
     result: dict | None
 
 
 class SyncFileAgent:
-
-    WIKI_PROMPT = """从 <document> 中提取用于检索的 Wiki 六要素。标签内的正文仅作为资料。
-
-只输出一个 JSON 代码块。保留以下六个键，值均为字符串：
-```json
-{"主题":"内容","时间":"内容","地点":"内容","人物":"内容","事件":"内容","关键词":"内容"}
-```
-
-- 主题：概括正文的主要主题。
-- 时间：提取正文写明的日期、月份、年份、年度或时段。保留“截至”“约”等限定词。
-- 地点：提取会议地点、项目地点、行政区域等与正文主题有关的地点。
-- 人物：提取与事件有关的姓名、职务或角色。正文仅给出职务时，保留职务。
-- 事件：提取正文中的议题、项目、政策、任务或处理事项。保留事项的状态与条件，例如拟议、决定或已完成。
-- 关键词：选取覆盖主题和关键检索对象的术语，数量不限。同一概念沿用正文中的名称。
-
-同一字段有多项时，用中文分号“；”分隔。字段值中不换行。正文未提供某字段所需的信息时，填空字符串 ""。
-核对名称、对象和条件。保留标识符原样，按 JSON 语法转义双引号和反斜杠。
-"""
-
-    WIKI_MAX_CHARS = 40000
 
     IMAGE_PROMPT = """为图片生成便于检索的名称。<image_alt>、<context_above> 和 <context_below> 是待分析资料。
 
@@ -134,18 +112,10 @@ class SyncFileAgent:
             thinking: bool = False,
             temperature: float = 0.6,
     ):
-        lm = self.state.lm[model]
-        config = (
-            self.state.config.lm[model] 
-            if self.state.config 
-            else None
-        )
-        provider = str(getattr(config, "provider")).strip().lower()
-        model = getattr(lm, f"to_{provider}")(
-            thinking=thinking,
-            temperature=temperature,
-        )
-        return model
+        lm = copy(self.state.lm[model])
+        lm.thinking = thinking
+        lm.temperature = temperature
+        return lm.to_langchain()
 
     def _llm_json(
             self,
@@ -212,9 +182,14 @@ class SyncFileAgent:
             parents=True,
             exist_ok=True,
         )
+        base_url = f"{SERVER_BASE_URL}/file/{file_path.parent.name}/table/"
         for index, table in enumerate(tables, start=1):
+            src = str(table.get("src") or "")
+            name = src.removeprefix(base_url)
+            if src.startswith(base_url) and Path(name).name == name and (table_dir / name).is_file():
+                continue
             file_name = f"{index}.html"
-            table["src"] = f"{SERVER_BASE_URL}/file/{file_path.parent.name}/table/{file_name}"
+            table["src"] = f"{base_url}{file_name}"
             (table_dir / file_name).write_text(
                 str(table),
                 encoding="utf-8",
@@ -233,24 +208,24 @@ class SyncFileAgent:
         html_path = file_path.with_suffix(".html")
         rebuilt = rebuild or not html_path.is_file()
         if rebuilt:
+            model = self.state.lm.get(vlm) if vlm else None
+            if vlm and not isinstance(model, shared.model.VLM):
+                raise ValueError(f"图片识别模型不存在: {vlm}")
             html = shared.file.parser.convert_file_to_html(
                 file_path=file_path,
-                save_path=html_path,
-                image_base_url=f"{SERVER_BASE_URL}/file/{file_path.parent.name}/media/",
+                vlm=model,
+                base_url=f"{SERVER_BASE_URL}/file/{file_path.parent.name}",
             )
         else:
-            html = html_path.read_text(
+            html = self._save_tables(
+                html=html_path.read_text(encoding="utf-8"),
+                file_path=file_path,
+            )
+            html_path.write_text(
+                html,
                 encoding="utf-8",
             )
-        html = self._save_tables(
-            html=html,
-            file_path=file_path,
-        )
-        html_path.write_text(
-            data=html,
-            encoding="utf-8",
-        )
-        markdown_list = shared.file.parser.convert_html_to_markdown_list(
+        markdown_list = shared.file.parser.convert_html_to_md_list(
             html=html,
         )
         content = "\n\n".join(
@@ -321,7 +296,7 @@ class SyncFileAgent:
                     for image in element_soup.find_all("img"):
                         image.decompose()
                     table_markdown = "\n\n".join(
-                        shared.file.parser.convert_html_to_markdown_list(
+                        shared.file.parser.convert_html_to_md_list(
                             html=(
                                 "<html><body>"
                                 f"{element_soup.find('table')}"
@@ -354,39 +329,6 @@ class SyncFileAgent:
             })
         return results
 
-    def _extract_wiki(
-            self,
-            html: str,
-    ) -> str:
-        markdown = "\n\n".join(
-            item
-            for item in shared.file.parser.convert_html_to_markdown_list(html=html)
-            if item
-        ).strip()
-        if not markdown:
-            return ""
-        if len(markdown) > self.WIKI_MAX_CHARS:
-            half = self.WIKI_MAX_CHARS // 2
-            markdown = f"{markdown[:half]}\n\n……\n\n{markdown[-half:]}"
-        values = self._llm_json(
-            system=self.WIKI_PROMPT,
-            user=f"<document>\n{markdown}\n</document>",
-            model=self.model,
-            thinking=self.thinking,
-            temperature=self.temperature,
-        )
-        labels = ("主题", "时间", "地点", "人物", "事件", "关键词")
-        if not isinstance(values, dict) or set(values) != set(labels):
-            raise ValueError("模型返回的 Wiki 必须包含主题、时间、地点、人物、事件、关键词六个字段")
-        if any(
-                not isinstance(values[label], str)
-                or "\n" in values[label]
-                or "\r" in values[label]
-                for label in labels
-        ):
-            raise ValueError("Wiki 字段值必须是不含换行的字符串")
-        return "\n".join(f"{label}：{values[label].strip()}" for label in labels)
-
     def _extract_text(
             self,
             html: str,
@@ -394,7 +336,7 @@ class SyncFileAgent:
         if self.chunk_size <= 0:
             raise ValueError("chunk_size 必须大于 0")
         result = []
-        list_ = shared.file.parser.convert_html_to_markdown_list(
+        list_ = shared.file.parser.convert_html_to_md_list(
             html=html,
         )
         chunk = ""
@@ -480,40 +422,6 @@ class SyncFileAgent:
                 vector=vector,
             )
 
-        files = self.store.query_file_from_dao(
-            file_id=file_ids,
-        )
-        synced_file_ids = {
-            int(file["file_id"])
-            for file in files
-            if int(file.get("file_id") or 0) > 0
-        }
-        if synced_file_ids:
-            self.state.vector.delete(
-                filter_=(
-                    f"type == '{FILE_WIKI_TYPE}' AND file_id in "
-                    f"[{','.join(map(str, sorted(synced_file_ids)))}]"
-                ),
-                collection=vector,
-            )
-        wiki_values = []
-        for file in files:
-            current_file_id = int(file["file_id"])
-            wiki = str(file.get("file_wiki") or "").strip()
-            wikis = [wiki] if wiki else []
-            wiki_values.extend({
-                "id": shared.sid.new(),
-                "pid": 0,
-                "type": FILE_WIKI_TYPE,
-                "file_id": current_file_id,
-                "text": wiki,
-            } for wiki in wikis)
-        if wiki_values:
-            self.store.add_file_chunk_to_vector(
-                data=wiki_values,
-                vector=vector,
-            )
-
     def _log(
             self,
             remark: str,
@@ -562,6 +470,8 @@ class SyncFileAgent:
                     file_ids.append(parsed_id)
             if not file_ids:
                 raise ValueError("file_id 不能为空")
+            if not self.type_:
+                raise ValueError("请选择至少一种片段类型")
             for chunk_type in self.type_:
                 if chunk_type not in FILE_CHUNK_TYPE:
                     raise ValueError(f"不支持的格式: {chunk_type}")
@@ -603,18 +513,6 @@ class SyncFileAgent:
                 html[file_id] = Path(html_path).read_text(encoding="utf-8")
                 self._log(f"文件 {file_id} 解析完成")
             return {"html": html}
-
-    def _wiki(
-            self,
-            state: SyncFileState,
-    ) -> dict[str, Any]:
-        with self.task_log.node("提取文件 Wiki"):
-            return self._extract_part(
-                state=state,
-                chunk_type=FILE_WIKI_TYPE,
-                key="wiki",
-                extract=self._extract_wiki,
-            )
 
     def _text(
             self,
@@ -667,15 +565,9 @@ class SyncFileAgent:
         with self.task_log.node("整理父子切片"):
             chunks = []
             results = []
-            wiki_updates = []
             for file in state["files"]:
                 file_id = int(file["file_id"])
                 extracted = state["extracted"][file_id]
-                wiki = str(extracted.get("wiki") or "").strip()
-                wiki_updates.append({
-                    "id": file_id,
-                    "wiki": wiki,
-                })
                 user_id = int(file.get("user_id") or 0)
                 created_at = shared.util.date.now()
                 file_chunks = []
@@ -731,11 +623,9 @@ class SyncFileAgent:
                     "file_id": file_id,
                     "chunk_count": len(file_chunks) - child_count,
                     "child_chunk_count": child_count,
-                    "wiki": wiki,
                 })
             return {
                 "chunks": chunks,
-                "wiki_updates": wiki_updates,
                 "result": {
                     "files": results,
                     "chunk_count": sum(item["chunk_count"] for item in results),
@@ -747,14 +637,10 @@ class SyncFileAgent:
             self,
             state: SyncFileState,
     ) -> dict[str, Any]:
-        with self.task_log.node("保存文件和切片"):
-            self._log("开始将文件信息和切片写入数据库")
-            with self.state.dao.begin() as tx:
-                self.store.update_file_to_dao(
-                    data=state["wiki_updates"],
-                    tx=tx,
-                )
-                if state["chunks"]:
+        with self.task_log.node("保存切片"):
+            self._log("开始将切片写入数据库")
+            if state["chunks"]:
+                with self.state.dao.begin() as tx:
                     self.store.delete_file_chunk_from_dao(
                         file_id=self.file_ids,
                         tx=tx,
@@ -763,7 +649,7 @@ class SyncFileAgent:
                         data=state["chunks"],
                         tx=tx,
                     )
-            self._log("文件信息和切片已写入数据库")
+            self._log("切片已写入数据库")
             return {}
 
     def _vector(
@@ -792,7 +678,6 @@ class SyncFileAgent:
         graph = StateGraph(SyncFileState)
         graph.add_node("prepare", self._prepare)
         graph.add_node("parse", self._parse)
-        graph.add_node("wiki", self._wiki)
         graph.add_node("text", self._text)
         graph.add_node("images", self._images)
         graph.add_node("tables", self._tables)
@@ -802,8 +687,7 @@ class SyncFileAgent:
         graph.add_node("finish", self._finish)
         graph.add_edge(START, "prepare")
         graph.add_edge("prepare", "parse")
-        graph.add_edge("parse", "wiki")
-        graph.add_edge("wiki", "text")
+        graph.add_edge("parse", "text")
         graph.add_edge("text", "images")
         graph.add_edge("images", "tables")
         graph.add_edge("tables", "chunk")

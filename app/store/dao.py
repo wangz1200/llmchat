@@ -208,7 +208,6 @@ class FileTable(TableSchema):
             sa.Column("md5", sa.VARCHAR(512), nullable=False, default="", comment="文件md5", ),
             sa.Column("url", sa.TEXT, nullable=False, default="", comment="路径：本地、网络", ),
             sa.Column("extra", sa.JSON, nullable=False, default="", comment="文件信息，以json存储", ),
-            sa.Column("wiki", sa.TEXT, nullable=False, default="", comment="文件Wiki，描述文档的主题、时间、地点、人物、事务、关键词", ),
             sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注", ),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID", ),
             sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳", ),

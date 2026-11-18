@@ -8,10 +8,10 @@
 - 基于 LangChain `create_agent` 的 `KbAgent`，以及基于 LangGraph 的 `DbAgent` 和 `SyncFileAgent`
 - 知识库问答：多轮会话、模型自主调用知识检索工具、父块回溯、按窗口筛选关联文件和引用返回
 - 数据问答支持多轮追问、按数据库方言生成只读 SQL 和分页查询
-- 文件上传、解析、Wiki 提取、父子切片和向量同步；同步前可选择模型及处理参数
+- 文件上传、解析、父子切片和向量同步；同步前可选择模型及处理参数
 - 独立 Redis 任务服务，处理文件同步并实施跨进程全局限流
 - 新解析模块使用 Docling 将 PDF 导出为结构化 JSON，保留文档结构与媒体引用；文件同步流程待切换到新接口
-- Milvus 向量检索，知识问答使用正文检索阈值，Wiki 摘要保留用于知识管理
+- Milvus 向量检索，知识问答使用正文检索阈值
 - Vue 3 Web 前端：真实登录、问答、知识管理、任务管理、用户管理
 
 ## 快速启动
@@ -88,9 +88,11 @@ app/agent/
 
 Agent 统一在构造函数中接收业务输入和运行配置。`KbAgent` 使用 `langchain.agents.create_agent` 注册知识检索、资料审阅和三个知识库数据查询工具，通过 `KbState` 传递检索资料、表结构及查询结果；其他 Agent 的图节点与条件路由只接收各自的 state，不通过 `partial` 传递额外配置。Agent 内的辅助函数统一使用成员方法。执行时调用无参的 `KbAgent.chat()`、`DbAgent.chat()` 或 `SyncFileAgent.run()`。
 
-`SyncFileAgent` 是独立业务 Agent。模型、文件范围、切片和向量集合等参数保存在实例属性中，`SyncFileState` 只传递文件内容、提取结果、切片及最终结果等节点数据。图按校验 → 解析 → Wiki → 正文 → 图片 → 表格 → 切片 → 事务写库 → 向量同步 → 完成执行。`SyncFileTask` 读取任务参数并创建 Agent；Worker 负责队列消费、最终状态和并发限制。API 也可直接使用该 Agent。底层格式转换和数据库、向量库访问复用现有基础组件；直接构造 Agent 时，`vector=""` 可跳过向量节点，`type_` 控制提取类型。
+`SyncFileAgent` 是独立业务 Agent。模型、文件范围、切片和向量集合等参数保存在实例属性中，`SyncFileState` 只传递文件内容、提取结果、切片及最终结果等节点数据。图按校验 → 解析 → 正文 → 图片 → 表格 → 切片 → 事务写库 → 向量同步 → 完成执行。`SyncFileTask` 读取任务参数并创建 Agent；Worker 负责队列消费、最终状态和并发限制。API 也可直接使用该 Agent。底层格式转换和数据库、向量库访问复用现有基础组件；直接构造 Agent 时，`vector=""` 可跳过向量节点，`type_` 控制提取类型。
 
-同步 Agent 的节点通过 `TaskProgress` 记录开始、完成及失败，并在同一事务内追加 `task_log`、更新 `task.status` 和 `task.remark`。`task_id=0` 时不写任务日志和状态。提取异常向上传递，任务标记为 `error`；Wiki 提取失败不会继续写库并误报成功。
+同步 Agent 的节点通过 `TaskProgress` 记录开始、完成及失败，并在同一事务内追加 `task_log`、更新 `task.status` 和 `task.remark`。`task_id=0` 时不写任务日志和状态。提取异常向上传递，任务标记为 `error`。
+
+升级既有 PostgreSQL 或 Kingbase 数据库时，在应用使用的 schema 中执行 [001_retire_file_summary.sql](migrations/001_retire_file_summary.sql)，移除旧文件摘要列。若需要保留历史摘要，先导出该列。新建数据库可直接按当前表定义初始化。
 
 ```bash
 python run_task.py --config ./config/config.yaml
@@ -204,7 +206,6 @@ Authorization: Bearer <token>
 | `db` | 设置 `kb: false` 并传入数据源 ID 进入数据问答，仅限管理员。两项都关闭时进入普通对话 |
 | `thinking` | 是否开启思考模式（Qwen 系列通过 `enable_thinking` 透传） |
 | `max_tokens` | 知识问答主模型及数据问答的输出 token 上限。省略或传 `0` 时使用 Agent 默认值 `32000`，传正整数可覆盖；审阅工具使用模型配置中的上限 |
-| `wiki_score` | 兼容旧接口保留；新的知识问答不再单独检索 Wiki |
 | `score` | 知识检索工具的向量相似度阈值，默认 `0.5` |
 | `filter_chunk` | 兼容旧接口保留；新的知识检索工具统一按文件筛选关联性 |
 | `recursion_limit` | Agent 图执行步数上限，默认 `32` |
@@ -237,9 +238,9 @@ public/files/{file_id}/
 
 | 选项 | 默认值 / 说明 |
 | --- | --- |
-| 内容提取模型 `llm` | 配置中的第一个 `llm` 别名，必须选择 |
+| 命名模型 `llm` | 提取图片或表格时选择，用于生成名称 |
 | 图片识别模型 `vlm` | 默认不识别图片内容；可选配置中的 `vlm` 别名，如 `deepseek-flash-vlm` |
-| 提取内容 `type_` | 默认 Wiki、正文，可选图片和表格；至少选择一项 |
+| 提取内容 `type_` | 默认正文，可选图片和表格；至少选择一项 |
 | 重新解析 `rebuild` | 默认 `false`，复用已有 HTML；更换图片识别模型时应开启 |
 | 思考模式 `thinking` | 默认 `false` |
 | 温度 `temperature` | 默认 `0.6`，前端允许 `0`—`2` |
@@ -266,13 +267,13 @@ public/files/{file_id}/
       "chunk_size": 3000,
       "split_size": 300,
       "overlap": 30,
-      "type_": ["file.wiki", "file.text"]
+      "type_": ["file.text"]
     }
   }
 }
 ```
 
-直接使用 `SyncFileAgent` 时，`type_` 省略或传空表示全部类型：`file.wiki`、`file.text`、`file.image`、`file.table`。`POST /file/parse` 和 `POST /file/sync` 仍保留，知识管理页面通过任务队列完成同步，已移除独立“重新解析”“同步向量”按钮。
+直接使用 `SyncFileAgent` 时，`type_` 省略或传空表示全部类型：`file.text`、`file.image`、`file.table`。`POST /file/parse` 和 `POST /file/sync` 仍保留，知识管理页面通过任务队列完成同步，已移除独立“重新解析”“同步向量”按钮。
 
 ### PDF 转结构化 JSON
 
@@ -329,7 +330,6 @@ overlap    = 30
 
 - 父块、子块均写入 Milvus，便于同时命中和回溯；
 - 图片、表格以语义名称写入；
-- Wiki 以 `file.wiki` 单独写入并绑定 `file_id`。
 
 检索命中子块时，通过 `pid` 回查父块，使用父块完整文本；同一父块只保留一次，避免重复上下文。
 
@@ -343,7 +343,7 @@ overlap    = 30
 4. 审阅工具将入选 ID 写入 `KbState.reviewed_file_ids`，将 `status_code` 设为 `reviewed`，通过工具消息返回原字典中对应的 XML。主模型据此回答，必要时再次按检索、审阅的顺序补充资料。未完成检索即调用审阅、同轮并行检索与审阅、或检索后跳过审阅直接作答，均直接报错。工具内部的模型筛选输出不会作为回答推送。
 5. SSE 保留回答、思考、工具进度及引用消息。知识问答记录检索、审阅和回答进度，开始输出回答正文时进入 `answer` 阶段；工具调用由主模型判断，不单独展示或记录分析进度。多次检索的引用按文件合并、片段去重并按 ID 排序。
 
-直接构造 `KbAgent` 时，`files=None` 或 `files="SUPER"` 不限制文件；显式提供文件 ID 列表时，在向量检索阶段限制文件范围，空列表跳过检索。`KbState` 初始 `status_code` 为 `ready`。新流程不再调用旧 Wiki 图或 `domain.kb_url`。
+直接构造 `KbAgent` 时，`files=None` 或 `files="SUPER"` 不限制文件；显式提供文件 ID 列表时，在向量检索阶段限制文件范围，空列表跳过检索。`KbState` 初始 `status_code` 为 `ready`。
 
 `SearchKnowledge`、`ReviewKnowledge` 各自实现检索和审阅功能。
 

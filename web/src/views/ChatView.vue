@@ -59,7 +59,6 @@ const toolLabels = {
   list_knowledge_table: '查看数据表',
   describe_knowledge_table: '查看表结构',
   execute_knowledge_sql: '查询知识库数据',
-  wiki: '检索 Wiki',
   search: '检索知识库',
   catalog: '读取数据表目录',
   select: '确定查询范围',

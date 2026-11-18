@@ -260,7 +260,7 @@ function defaultTaskData(taskType) {
     chunk_size: 3000,
     split_size: 300,
     overlap: 30,
-    type_: ['file.wiki', 'file.text'],
+    type_: ['file.text'],
   } : {})
 }
 
@@ -281,8 +281,6 @@ async function loadSyncModels() {
     if (requestId !== syncModelsRequestId || !formOpen.value) return
     syncModels.value = models
     form.llm = llmModels.value[0]?.name || ''
-    form.vlm = vlmModels.value[0]?.name || ''
-    if (!form.llm) syncModelsError.value = '当前服务未配置内容提取模型'
   } catch (error) {
     if (requestId === syncModelsRequestId && formOpen.value) {
       syncModelsError.value = error.message || '模型列表加载失败'
@@ -329,12 +327,14 @@ async function save() {
       error.value = '请在任务参数中填写有效的 file_id，可填写单个文件 ID 或 ID 数组'
       return
     }
-    if (syncModelsLoading.value || syncModelsError.value) return
-    if (!llmModels.value.some(item => item.name === form.llm)) {
-      error.value = '请选择内容提取模型'
+    const types = Array.isArray(data.type_) ? data.type_ : data.type_ ? [data.type_] : []
+    const needsLlm = !types.length || types.some(type => ['file.image', 'file.table'].includes(String(type).trim().toLowerCase()))
+    if ((needsLlm || form.vlm) && (syncModelsLoading.value || syncModelsError.value)) return
+    if (needsLlm && !llmModels.value.some(item => item.name === form.llm)) {
+      error.value = '请选择图片和表格命名模型'
       return
     }
-    data.llm = form.llm
+    data.llm = needsLlm ? form.llm : ''
     data.vlm = form.vlm
   }
   error.value = ''
@@ -605,7 +605,7 @@ async function save() {
           </div>
           <div class="form-grid">
             <div class="field">
-              <label class="field-label" for="task-llm">内容提取模型<span class="req">*</span></label>
+              <label class="field-label" for="task-llm">图片和表格命名模型</label>
               <select id="task-llm" v-model="form.llm" class="select" :disabled="syncModelsLoading || saving">
                 <option value="" disabled>请选择模型</option>
                 <option v-for="item in llmModels" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
@@ -630,7 +630,7 @@ async function save() {
 
       <template #footer="{ close }">
         <button class="btn btn-ghost" type="button" :disabled="saving" @click="close">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="saving || (form.type === 'file.sync' && (syncModelsLoading || Boolean(syncModelsError)))" @click="save">
+        <button class="btn btn-primary" type="button" :disabled="saving" @click="save">
           {{ saving ? '创建中…' : '创建任务' }}
         </button>
       </template>
