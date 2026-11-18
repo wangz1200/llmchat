@@ -461,11 +461,13 @@ class SyncFileAgent:
             )
             chunk_values = []
             for chunk in chunks:
-                match chunk["chunk_type"]:
-                    case "file.image" | "file.table":
-                        text = chunk["keyword"]
-                    case _:
-                        text = chunk["text"]
+                text = chunk.get("embedding_text")
+                if not text:
+                    match chunk["chunk_type"]:
+                        case "file.image" | "file.table":
+                            text = chunk["keyword"]
+                        case _:
+                            text = chunk["text"]
                 chunk_values.append({
                     "id": chunk["chunk_id"],
                     "pid": chunk["chunk_pid"],

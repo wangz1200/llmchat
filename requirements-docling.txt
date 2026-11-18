@@ -1,1 +1,2 @@
-docling==2.150.0
+docling==2.150.1
+PyMuPDF==1.27.2.3

@@ -227,10 +227,10 @@ class FileChunkTable(TableSchema):
         return (
             sa.Column("id", sa.BIGINT, nullable=False, comment="Chunk ID"),
             sa.Column("pid", sa.BIGINT, nullable=False, default=0, comment="Chunk PID"),
-            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="Chunk类型，file.text、file.image"),
+            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="Chunk类型，file.text、file.image、file.table"),
             sa.Column("file_id", sa.BIGINT, nullable=False, default=0, comment="文件ID"),
-            sa.Column("keyword", sa.TEXT, nullable=False, default="", comment="关键字，图像名称"),
-            sa.Column("text", sa.TEXT, nullable=False, default="", comment="片段内容，图像url"),
+            sa.Column("keyword", sa.TEXT, nullable=False, default="", comment="主题、关键词、图片或表格名称"),
+            sa.Column("text", sa.TEXT, nullable=False, default="", comment="片段正文或媒体地址"),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者"),
             sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间"),
             sa.PrimaryKeyConstraint("id"),

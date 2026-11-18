@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from docling.datamodel.base_models import ConversionStatus, InputFormat
 from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
 from docling.pipeline.vlm_pipeline import VlmPipeline
-from docling_core.types.doc import DocItemLabel, DoclingDocument, ImageRef, Size, TableCell, TableData
+from docling_core.types.doc import DescriptionMetaField, DocItemLabel, DoclingDocument, ImageRef, PictureMeta, Size, TableCell, TableData
 from PIL import Image
 
 from app.shared.file import parser
@@ -19,7 +19,7 @@ class FileToHtmlTests(TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
 
-    def document(self) -> DoclingDocument:
+    def document(self, *, describe=False) -> DoclingDocument:
         document = DoclingDocument(name="HTML 解析")
         document.add_heading("维修说明", level=1)
         document.add_text(label=DocItemLabel.TEXT, text="表格前 <标签> & 正文。")
@@ -27,7 +27,9 @@ class FileToHtmlTests(TestCase):
             TableCell(text="维修费用汇总", col_span=2, start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0, end_col_offset_idx=2),
         ]))
         image = ImageRef.from_pil(Image.new("RGB", (48, 32), "red"), dpi=72)
-        document.add_picture(image=image)
+        picture = document.add_picture(image=image)
+        if describe:
+            picture.meta = PictureMeta(description=DescriptionMetaField(text="独立图片识别结果", created_by="vision-model"))
         document.add_page(page_no=1, size=Size(width=48, height=32), image=image)
         document.add_text(label=DocItemLabel.TEXT, text="图片后正文。")
         return document
@@ -35,13 +37,14 @@ class FileToHtmlTests(TestCase):
     def test_pdf_and_image_keep_optional_vlm_page_range_and_relative_images(self) -> None:
         vlm = Mock(url="https://models.example/v1", key="test-key", model="vision-model", max_tokens=4096)
         for suffix, format_ in (("pdf", InputFormat.PDF), ("png", InputFormat.IMAGE)):
-            for model, pipeline in ((None, StandardPdfPipeline), (vlm, VlmPipeline)):
+            for model in (None, vlm):
+                pipeline = parser._PdfPipeline if suffix == "pdf" else VlmPipeline if model is not None else StandardPdfPipeline
                 with self.subTest(format=suffix, vlm=model is not None):
                     source = self.root / f"source.{suffix}"
                     source.write_bytes(b"input for mocked converter")
                     output = self.root / "nested" / f"{suffix}-{model is not None}.html"
                     converter = Mock()
-                    converter.convert.return_value = SimpleNamespace(status=ConversionStatus.SUCCESS, document=self.document())
+                    converter.convert.return_value = SimpleNamespace(status=ConversionStatus.SUCCESS, document=self.document(describe=suffix == "pdf" and model is not None))
                     with patch.object(parser, "DocumentConverter", return_value=converter) as factory:
                         html = parser.convert_file_to_html(source, output, vlm=model, page_range=(2, 3))
                     self.assertEqual(html, output.read_text(encoding="utf-8"))

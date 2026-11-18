@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from docling.datamodel.base_models import ConversionStatus, InputFormat
 from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
 from docling.pipeline.vlm_pipeline import VlmPipeline
-from docling_core.types.doc import DocItemLabel, DoclingDocument, FloatingMeta, ImageRef, Size, TableCell, TableData
+from docling_core.types.doc import DescriptionMetaField, DocItemLabel, DoclingDocument, FloatingMeta, ImageRef, PictureMeta, Size, TableCell, TableData
 from docx import Document
 from openpyxl import Workbook
 from openpyxl.drawing.image import Image as ExcelImage
@@ -213,6 +213,8 @@ class FileToJsonTests(TestCase):
         vlm = Mock(url="https://models.example/v1", key="test-key", model="vision-model", max_tokens=4096)
         for model in (None, vlm):
             with self.subTest(vlm=model is not None):
+                if model is not None:
+                    document.pictures[0].meta = PictureMeta(description=DescriptionMetaField(text="独立图片识别结果", created_by="vision-model"))
                 output = self.root / f"pdf-{model is not None}.json"
                 with patch.object(parser, "DocumentConverter", return_value=converter):
                     data = parser.convert_pdf_to_json(source, output, vlm=model)

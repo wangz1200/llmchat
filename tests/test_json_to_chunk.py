@@ -135,6 +135,27 @@ class JsonToChunkTests(TestCase):
         self.assertEqual("".join(chunk["text"] for chunk in chunks).replace("\n", ""), text)
         self.assertTrue(all(tokenizer.count_tokens(chunk["embedding_text"]) <= 80 for chunk in chunks))
 
+    def test_nested_table_in_picture_preserves_content_and_inherits_page(self) -> None:
+        document = DoclingDocument(name="图中表格")
+        document.add_page(page_no=7, size=Size(width=100, height=100))
+        picture = document.add_picture(prov=self.provenance(7, "生产曲线"))
+        picture.meta = PictureMeta(description=DescriptionMetaField(text="生产曲线和拟合公式。", created_by="vision-model"))
+        rows = [["组别", "公式"]] + [[f"拟合公式第{index:02d}组", f"q={index}.01e-0.0001t"] for index in range(1, 17)]
+        cells = [
+            TableCell(text=value, column_header=row == 0, start_row_offset_idx=row, end_row_offset_idx=row + 1, start_col_offset_idx=column, end_col_offset_idx=column + 1)
+            for row, values in enumerate(rows)
+            for column, value in enumerate(values)
+        ]
+        table = document.add_table(data=TableData(num_rows=len(rows), num_cols=2, table_cells=cells), parent=picture)
+        self.write(document)
+        chunks = parser.convert_json_to_chunk(self.source, tokenizer=self.tokenizer(160))
+        tables = [chunk for chunk in chunks if table.self_ref in chunk["refs"]]
+        self.assertGreater(len(tables), 1)
+        self.assertTrue(all(chunk["pages"] == [7] for chunk in tables))
+        combined = "\n".join(chunk["text"] for chunk in tables)
+        for index in range(1, 17):
+            self.assertIn(f"拟合公式第{index:02d}组", combined)
+
     def test_default_uses_docling_chunker_and_empty_document_returns_empty_list(self) -> None:
         self.document()
         tokenizer = self.tokenizer(160)

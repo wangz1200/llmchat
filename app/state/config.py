@@ -229,6 +229,7 @@ class LM:
         match self.type.lower():
             case "llm":
                 inst = shared.model.LLM(
+                    provider=self.provider,
                     url=self.url,
                     key=self.key,
                     model=self.model,
@@ -237,6 +238,7 @@ class LM:
                 )
             case "vlm":
                 inst = shared.model.VLM(
+                    provider=self.provider,
                     url=self.url,
                     key=self.key,
                     model=self.model,

@@ -76,24 +76,6 @@ reranker:
 
 lm:
   - type: llm
-    name: llm
-    provider: qwen
-    model: gxllm
-    url: http://10.133.95.100:9102/v1
-    key: gxllm-5e6do9i4x04nsd
-    max_tokens: 32768
-    temperature: 0.6
-
-  - type: vlm
-    name: vlm
-    provider: qwen
-    model: gxllm
-    url: http://10.133.95.100:9102/v1
-    key: gxllm-5e6do9i4x04nsd
-    max_tokens: 32768
-    temperature: 0.6
-
-  - type: llm
     name: qwen3_5-122b-a10b-ali
     provider: qwen
     model: qwen3.5-122b-a10b
@@ -108,6 +90,29 @@ lm:
     name: qwen3_5-122b-a10b-ali-vlm
     provider: qwen
     model: qwen3.5-122b-a10b
+    url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    key: sk-989b8440569d4085872b19e42ca4757b
+    max_tokens: 32768
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+
+  # qwen3.8-27b
+  - type: llm
+    name: qwen3_8-27b-ali
+    provider: qwen
+    model: qwen3.8-27b
+    url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    key: sk-989b8440569d4085872b19e42ca4757b
+    max_tokens: 32768
+    temperature: 0.6
+    top_p: 0.95
+    top_k: 20
+
+  - type: vlm
+    name: qwen3_8-27b-ali-vlm
+    provider: qwen
+    model: qwen3.8-27b
     url: https://dashscope.aliyuncs.com/compatible-mode/v1
     key: sk-989b8440569d4085872b19e42ca4757b
     max_tokens: 32768

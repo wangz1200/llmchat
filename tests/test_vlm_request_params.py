@@ -9,10 +9,10 @@ from docling.datamodel.base_models import InputFormat
 from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
 from docx import Document
 from PIL import Image
-from pypdf import PdfWriter
 from requests import Response
 
 from app.shared.file import parser
+from tests.test_pdf_picture_description import create_native_pdf
 
 
 class VlmRequestParamsTests(TestCase):
@@ -62,13 +62,13 @@ class VlmRequestParamsTests(TestCase):
         word = parser._document_format_option(InputFormat.DOCX, vlm, provider="qwen", temperature=0, vlm_params=extra)
         pdf = parser._visual_format_option(InputFormat.PDF, vlm, provider="qwen", temperature=0, vlm_params=extra)
         params = word.pipeline_options.picture_description_options.params
-        self.assertEqual(params, pdf.pipeline_options.vlm_options.engine_options.params)
+        self.assertEqual(params, pdf.pipeline_options.picture_description_options.params)
         self.assertEqual(params["max_tokens"], 2048)
         self.assertEqual(params["top_p"], 0.8)
         self.assertEqual(params["temperature"], 0)
         self.assertFalse(params["enable_thinking"])
         self.assertEqual(params["chat_template_kwargs"], {"custom_option": "value"})
-        self.assertEqual(pdf.pipeline_options.vlm_options.model_spec.max_new_tokens, 2048)
+        self.assertEqual(pdf.pipeline_options.picture_description_options.params["max_tokens"], 2048)
         self.assertEqual(extra, original)
 
     def test_none_vlm_does_not_enable_model_requests(self) -> None:
@@ -76,7 +76,7 @@ class VlmRequestParamsTests(TestCase):
             pdf = parser._visual_format_option(InputFormat.PDF, None, thinking=True, provider="deepseek")
             word = parser._document_format_option(InputFormat.DOCX, None, thinking=True, provider="deepseek")
         params.assert_not_called()
-        self.assertIs(pdf.pipeline_cls, StandardPdfPipeline)
+        self.assertIs(pdf.pipeline_cls, parser._PdfPipeline)
         self.assertFalse(word.pipeline_options.do_picture_description)
 
     def test_unknown_provider_does_not_guess_thinking_format(self) -> None:
@@ -94,9 +94,7 @@ class VlmRequestParamsTests(TestCase):
             image = root / "image.png"
             Image.new("RGB", (48, 32), "red").save(image)
             pdf = root / "document.pdf"
-            with PdfWriter() as writer:
-                writer.add_blank_page(width=200, height=100)
-                writer.write(pdf)
+            create_native_pdf(pdf)
             word = root / "document.docx"
             document = Document()
             document.add_picture(str(image))
@@ -115,7 +113,7 @@ class VlmRequestParamsTests(TestCase):
                 provider = ("deepseek", "qwen")[index % 2]
                 thinking = bool(index % 2)
                 with self.subTest(route=convert.__name__, source=source.suffix, provider=provider):
-                    text = "图片识别结果" if source == word else '<div data-label="Text" data-bbox="0 0 1000 1000">图片识别结果</div>'
+                    text = "图片识别结果" if source in (word, pdf) else '<div data-label="Text" data-bbox="0 0 1000 1000">图片识别结果</div>'
                     response = Response()
                     response.status_code = 200
                     response.headers["content-type"] = "application/json"

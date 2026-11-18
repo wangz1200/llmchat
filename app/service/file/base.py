@@ -693,14 +693,15 @@ class AddFileChunkToVector(_Vector):
     ) -> None:
         values = []
         for item in shared.util.list_(data):
-            value = dict(item)
-            value["id"] = int(value["id"])
-            value["pid"] = int(value.get("pid") or 0)
-            value["file_id"] = int(value["file_id"])
-            text = str(value.get("text") or "").strip()
-            value["text"] = text
-            value["embedding"] = self._embedding(text)
-            values.append(value)
+            text = str(item.get("embedding_text") or item.get("text") or "").strip()
+            values.append({
+                "id": int(item["id"]),
+                "pid": int(item.get("pid") or 0),
+                "type": item["type"],
+                "file_id": int(item["file_id"]),
+                "text": text,
+                "embedding": self._embedding(text),
+            })
         if values:
             self.state.vector.upsert(
                 data=values,

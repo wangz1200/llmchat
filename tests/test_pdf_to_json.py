@@ -6,10 +6,8 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from docling.datamodel.base_models import ConversionStatus
-from docling.datamodel.pipeline_options_vlm_model import ResponseFormat
 from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
-from docling.pipeline.vlm_pipeline import VlmPipeline
-from docling_core.types.doc import DocItemLabel, DoclingDocument, ImageRef, Size
+from docling_core.types.doc import DescriptionMetaField, DocItemLabel, DoclingDocument, ImageRef, PictureMeta, Size
 from PIL import Image
 
 from app.shared.file import parser
@@ -23,12 +21,14 @@ class PdfToJsonTests(TestCase):
         self.source.write_bytes(b"PDF input for the mocked converter")
         self.vlm = Mock(url="https://models.example/v1/", key="test-key", model="vision-model", max_tokens=4096)
 
-    def document(self) -> DoclingDocument:
+    def document(self, *, describe=False) -> DoclingDocument:
         document = DoclingDocument(name="解析样例")
         heading = document.add_heading("项目概况", level=1)
         document.add_text(label=DocItemLabel.TEXT, text="原始正文 <标签>，保留中文。", parent=heading)
         image = ImageRef.from_pil(Image.new("RGB", (24, 16), "red"), dpi=72)
-        document.add_picture(image=image, parent=heading)
+        picture = document.add_picture(image=image, parent=heading)
+        if describe:
+            picture.meta = PictureMeta(description=DescriptionMetaField(text="独立图片识别结果", created_by="vision-model"))
         document.add_page(page_no=1, size=Size(width=24, height=16), image=image)
         return document
 
@@ -99,27 +99,30 @@ class PdfToJsonTests(TestCase):
         ):
             parser.convert_pdf_to_json(self.source, vlm=None, page_range=(2, 3))
         option = factory.call_args.kwargs["format_options"][parser.InputFormat.PDF]
-        self.assertIs(option.pipeline_cls, StandardPdfPipeline)
+        self.assertIs(option.pipeline_cls, parser._PdfPipeline)
+        self.assertTrue(issubclass(option.pipeline_cls, StandardPdfPipeline))
         self.assertFalse(option.pipeline_options.enable_remote_services)
         self.assertTrue(option.pipeline_options.generate_page_images)
         self.assertTrue(option.pipeline_options.generate_picture_images)
+        self.assertFalse(option.pipeline_options.do_ocr)
         converter.convert.assert_called_once_with(self.source.resolve(), page_range=(2, 3))
         api.assert_not_called()
         vlm_options.assert_not_called()
 
-    def test_vlm_is_connected_through_docling_and_page_range_is_forwarded(self) -> None:
+    def test_vlm_only_describes_pictures_and_page_range_is_forwarded(self) -> None:
         converter = Mock()
-        converter.convert.return_value = SimpleNamespace(status=ConversionStatus.SUCCESS, document=self.document())
+        converter.convert.return_value = SimpleNamespace(status=ConversionStatus.SUCCESS, document=self.document(describe=True))
         with patch.object(parser, "DocumentConverter", return_value=converter) as factory:
             parser.convert_pdf_to_json(self.source, vlm=self.vlm, page_range=(2, 3))
         option = factory.call_args.kwargs["format_options"][parser.InputFormat.PDF]
-        self.assertIs(option.pipeline_cls, VlmPipeline)
+        self.assertIs(option.pipeline_cls, parser._PdfPipeline)
         pipeline = option.pipeline_options
         self.assertTrue(pipeline.enable_remote_services)
         self.assertTrue(pipeline.generate_page_images)
         self.assertTrue(pipeline.generate_picture_images)
-        self.assertEqual(pipeline.vlm_options.model_spec.response_format, ResponseFormat.CHANDRA_HTML)
-        api = pipeline.vlm_options.engine_options
+        self.assertFalse(pipeline.do_ocr)
+        self.assertTrue(pipeline.do_picture_description)
+        api = pipeline.picture_description_options
         self.assertEqual(str(api.url), "https://models.example/v1/chat/completions")
         self.assertEqual(api.headers, {"Authorization": "Bearer test-key"})
         self.assertEqual(api.params["model"], "vision-model")
