@@ -4,7 +4,7 @@ from html import escape
 from pathlib import Path
 from threading import Lock
 from typing import Iterator
-
+from PIL import Image
 import pymupdf
 from bs4 import BeautifulSoup, Comment, Doctype, NavigableString, Tag
 from docling.datamodel.base_models import (
@@ -30,7 +30,6 @@ from docling_core.types.doc import (
     TableData,
     TextItem,
 )
-from PIL import Image
 
 from app.shared.model import VLM
 
