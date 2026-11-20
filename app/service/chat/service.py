@@ -75,14 +75,7 @@ class ChatService:
     ):
         if self.state is None:
             raise RuntimeError("ChatService 尚未初始化")
-        model = self.state.lm[llm]
-        config = self.state.config.lm[llm] if self.state.config else None
-        provider = str(
-            getattr(config, "provider", "qwen") or "qwen"
-        ).strip().lower()
-        to_model = getattr(model, f"to_{provider}", None)
-        if not callable(to_model):
-            raise ValueError(f"模型 provider 不支持: {provider}")
+        model = self.state.lm[llm].copy(thinking=thinking).to_langchain()
         self._ensure_session(
             session_id=session_id,
             user_id=user_id,
@@ -111,7 +104,7 @@ class ChatService:
         parts = []
         finished = False
         try:
-            async for chunk in to_model(thinking=thinking).astream(messages):
+            async for chunk in model.astream(messages):
                 additional = getattr(chunk, "additional_kwargs", None) or {}
                 reasoning = str(
                     additional.get("reasoning_content")
@@ -208,7 +201,8 @@ class ChatService:
             llm: str = "llm",
             kb: str | int | list[str | int] | bool | None = None,
             db: str | int | list[str | int] | bool | None = None,
-            score: float = 0.5,
+            wiki_score: float = 0.5,
+            chunk_score: float = 0.5,
             filter_chunk: bool = True,
             max_tokens: int = 0,
             recursion_limit: int = 32,
@@ -230,7 +224,9 @@ class ChatService:
                 user_id=user_id,
                 model=llm,
                 thinking=thinking,
-                score=score,
+                wiki_score=wiki_score,
+                chunk_score=chunk_score,
+                filter_chunk=filter_chunk,
                 recursion_limit=recursion_limit,
                 **qa_options,
             )

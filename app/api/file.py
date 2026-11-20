@@ -307,21 +307,17 @@ def get_sync_options_req() -> Result:
     res = Result()
     try:
         config = file_service.state.config
-        llm_models = []
-        vlm_models = []
+        models = []
         for name, model in config.lm.items():
             item = {
                 "name": name,
                 "model": model.model,
-                "provider": model.provider,
+                "family": model.family,
             }
-            if model.type == "llm":
-                llm_models.append(item)
-            elif model.type == "vlm":
-                vlm_models.append(item)
+            models.append(item)
         res.data = {
-            "llm_models": llm_models,
-            "vlm_models": vlm_models,
+            "llm_models": models,
+            "vlm_models": models,
             "vector": "kb",
         }
     except Exception as ex:

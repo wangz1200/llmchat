@@ -11,7 +11,7 @@ from app.shared.task import TASK_TYPES, task_queue
 from app.state import State
 from app.store import TaskTable
 from app.service.task.base import TaskStore
-from ..handler import SyncFileTask
+from ..handler import ReportTask, SyncFileTask
 from .runtime import LIMIT_TABLE
 
 
@@ -47,7 +47,7 @@ class TaskWorker:
         self.poll_timeout = poll_timeout
         self.retry_delay = retry_delay
         self.store = TaskStore(state=state)
-        self.handler = SyncFileTask
+        self.handler = SyncFileTask if task_type == "file.sync" else ReportTask
         self.stop_event = threading.Event()
 
     def _add_log(self, task_id: int, user_id: int, status: str, remark: str) -> None:

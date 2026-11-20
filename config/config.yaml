@@ -82,22 +82,8 @@ lm:
     url: https://dashscope.aliyuncs.com/compatible-mode/v1
     key: sk-989b8440569d4085872b19e42ca4757b
     max_tokens: 32768
-    temperature: 0.6
-    top_p: 0.95
-    top_k: 20
+    temperature: null
 
-  - type: vlm
-    name: qwen3_5-122b-a10b-ali-vlm
-    provider: qwen
-    model: qwen3.5-122b-a10b
-    url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    key: sk-989b8440569d4085872b19e42ca4757b
-    max_tokens: 32768
-    temperature: 0.6
-    top_p: 0.95
-    top_k: 20
-
-  # qwen3.8-27b
   - type: llm
     name: qwen3_8-27b-ali
     provider: qwen
@@ -105,20 +91,17 @@ lm:
     url: https://dashscope.aliyuncs.com/compatible-mode/v1
     key: sk-989b8440569d4085872b19e42ca4757b
     max_tokens: 32768
-    temperature: 0.6
-    top_p: 0.95
-    top_k: 20
+    temperature: null
 
-  - type: vlm
-    name: qwen3_8-27b-ali-vlm
+  - type: llm
+    name: qwen3_8-27b-gx
     provider: qwen
-    model: qwen3.8-27b
-    url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    key: sk-989b8440569d4085872b19e42ca4757b
+    model: qwen38-27b
+    url: "https://10.133.95.96/proxy1/v1"
+    key: sk-xZXsI2rTOiO30vfKN7PerXRMDYp6oSkVKYN9_pGapMU
     max_tokens: 32768
-    temperature: 0.6
-    top_p: 0.95
-    top_k: 20
+    temperature: null
+    verify: false
 
   - type: llm
     name: deepseek-flash
@@ -127,20 +110,7 @@ lm:
     url: https://api.deepseek.com
     key: sk-06a70dff61d645fc97163226a4386146
     max_tokens: 32768
-    temperature: 0.6
-    top_p: 0.95
-    top_k: 20
-
-  - type: vlm
-    name: deepseek-flash-vlm
-    provider: deepseek
-    model: deepseek-flash
-    url: https://api.deepseek.com
-    key: sk-06a70dff61d645fc97163226a4386146
-    max_tokens: 32768
-    temperature: 0.6
-    top_p: 0.95
-    top_k: 20
+    temperature: null
 
     
 domain:

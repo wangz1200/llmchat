@@ -208,6 +208,7 @@ class FileTable(TableSchema):
             sa.Column("md5", sa.VARCHAR(512), nullable=False, default="", comment="文件md5", ),
             sa.Column("url", sa.TEXT, nullable=False, default="", comment="路径：本地、网络", ),
             sa.Column("extra", sa.JSON, nullable=False, default="", comment="文件信息，以json存储", ),
+            sa.Column("wiki", sa.TEXT, nullable=False, default="", comment="文件Wiki，描述文档的主题、时间、地点、人物、事务、关键词", ),
             sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注", ),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID", ),
             sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间戳", ),
@@ -226,10 +227,10 @@ class FileChunkTable(TableSchema):
         return (
             sa.Column("id", sa.BIGINT, nullable=False, comment="Chunk ID"),
             sa.Column("pid", sa.BIGINT, nullable=False, default=0, comment="Chunk PID"),
-            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="Chunk类型，file.text、file.image、file.table"),
+            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="Chunk类型，file.text、file.image"),
             sa.Column("file_id", sa.BIGINT, nullable=False, default=0, comment="文件ID"),
-            sa.Column("keyword", sa.TEXT, nullable=False, default="", comment="主题、关键词、图片或表格名称"),
-            sa.Column("text", sa.TEXT, nullable=False, default="", comment="片段正文或媒体地址"),
+            sa.Column("keyword", sa.TEXT, nullable=False, default="", comment="关键字，图像名称"),
+            sa.Column("text", sa.TEXT, nullable=False, default="", comment="片段内容，图像url"),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者"),
             sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间"),
             sa.PrimaryKeyConstraint("id"),
@@ -268,6 +269,51 @@ class TaskLogTable(TableSchema):
             sa.Column("task_id", sa.BIGINT, nullable=False, default=0, comment="任务ID"),
             sa.Column("status", sa.VARCHAR(512), nullable=False, default="", comment="任务状态"),
             sa.Column("remark", sa.TEXT, nullable=False, default="", comment="日志内容"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.INT, nullable=False, default=0, comment="创建时间"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+
+
+class ReportTable(TableSchema):
+
+    TABLE_NAME = "report"
+    TABLE_COMMENT = "报告生成记录"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="报告ID"),
+            sa.Column("name", sa.VARCHAR(512), nullable=False, default="", comment="报告名称"),
+            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="报告类型：single（单井）、group（井组）、block（区块）"),
+            sa.Column("status", sa.VARCHAR(128), nullable=False, default="draft", comment="报告状态：draft（草稿）、finished（已完成）"),
+            sa.Column("template_id", sa.BIGINT, nullable=False, default=0, comment="报告模板ID"),
+            sa.Column("task_id", sa.BIGINT, nullable=False, default=0, comment="生成报告的任务ID"),
+            sa.Column("content", sa.TEXT, nullable=False, default="", comment="报告正文，Markdown 草稿"),
+            sa.Column("path", sa.VARCHAR(1024), nullable=False, default="", comment="报告 Word 文档路径，相对项目根目录"),
+            sa.Column("extra", sa.JSON, nullable=False, default=dict, comment="报告元数据，包含分析对象、分析时段、数据来源等"),
+            sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注"),
+            sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
+            sa.Column("created_at", sa.INT, nullable=False, default=0, comment="创建时间"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+
+
+class ReportTemplateTable(TableSchema):
+
+    TABLE_NAME = "report_template"
+    TABLE_COMMENT = "报告生成模板"
+
+    @classmethod
+    def columns(cls):
+        return (
+            sa.Column("id", sa.BIGINT, nullable=False, default=0, comment="报告模板ID"),
+            sa.Column("name", sa.VARCHAR(512), nullable=False, default="", comment="报告模板名称"),
+            sa.Column("type", sa.VARCHAR(128), nullable=False, default="", comment="报告类型：single（单井）、group（井组）、block（区块）"),
+            sa.Column("ext", sa.VARCHAR(16), nullable=False, default="", comment="模板文件扩展名"),
+            sa.Column("path", sa.VARCHAR(1024), nullable=False, default="", comment="模板文件路径，相对项目根目录"),
+            sa.Column("content", sa.TEXT, nullable=False, default="", comment="报告模板正文，Markdown"),
+            sa.Column("remark", sa.TEXT, nullable=False, default="", comment="备注"),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者ID"),
             sa.Column("created_at", sa.INT, nullable=False, default=0, comment="创建时间"),
             sa.PrimaryKeyConstraint("id"),

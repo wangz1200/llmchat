@@ -37,6 +37,8 @@ class SyncFileTask(Task):
         if not file_id:
             raise ValueError("文件同步任务缺少 file_id")
         llm = str(data.get("llm") or "").strip()
+        if not llm:
+            raise ValueError("文件同步任务缺少 llm")
         vector = str(data.get("vector") or "").strip()
         if vector in ("", "default"):
             vector = self._kb_collection()

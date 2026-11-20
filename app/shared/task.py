@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 
-TASK_TYPES = ("file.sync",)
+TASK_TYPES = ("file.sync", "report.generate")
 
 
 def task_queue(name: str, task_type: str) -> str:

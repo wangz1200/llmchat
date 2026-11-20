@@ -1,28 +1,49 @@
 from __future__ import annotations
 
-import io
-from pathlib import Path
-from typing import Literal
-from urllib.parse import urljoin
+from ipaddress import ip_address
+from typing import Any, Literal
+from urllib.parse import urljoin, urlsplit
 
 import httpx
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_openai import ChatOpenAI
-import openai
-import requests
 from langchain_deepseek import ChatDeepSeek
+from langchain_openai import ChatOpenAI
 from langchain_qwq import ChatQwen
 
-from .util import util
 
 __all__ = (
     "Model",
     "Embedder",
-    "EmbedderRemote",
     "Reranker",
     "LLM",
-    "VLM",
 )
+
+
+class _ChatDeepSeek(ChatDeepSeek):
+
+    def _get_request_payload(
+            self,
+            input_: LanguageModelInput,
+            *,
+            stop: list[str] | None = None,
+            **kwargs: Any,
+    ) -> dict:
+        payload = super()._get_request_payload(
+            input_, 
+            stop=stop, 
+            **kwargs
+        )
+        if payload.get("tools"):
+            # DeepSeek 工具调用续轮需要带回助手消息的思考内容。
+            messages = self._convert_input(input_).to_messages()
+            for message, item in zip(messages, payload["messages"], strict=True):
+                if (
+                    item["role"] == "assistant" and 
+                    "reasoning_content" in message.additional_kwargs
+                ):
+                    item["reasoning_content"] = message.additional_kwargs["reasoning_content"]
+        return payload
 
 
 class Model:
@@ -40,173 +61,86 @@ class Embedder(Model):
 
     def __init__(
             self,
-            *args,
-            **kwargs,
-    ):
-        super().__init__()
-
-    def __call__(
-            self,
-            *args,
-            **kwargs,
-    ):
-        raise NotImplementedError
-
-    def compute_score(
-            self,
-            *args,
-            **kwargs,
-    ):
-        raise NotImplementedError
-
-    def encode(
-            self,
-            text: str,
-            **kwargs,
-    ):
-        raise NotImplementedError
-
-    def embed(
-            self,
-            text: str | list[str],
-            **kwargs,
-    ):
-        raise NotImplementedError
-
-    def embedding(
-            self,
-            text: str | list[str],
-            **kwargs,
-    ):
-        raise NotImplementedError
-
-
-class EmbedderRemote(Embedder):
-
-    def __init__(
-            self,
             url: str = "http://127.0.0.1:9001/embedding",
             key: str = "",
             model: str = "",
             normalized: bool = True,
-            **kwargs,
+            timeout: float = 120,
+            verify: bool = True,
     ):
         super().__init__()
         self.url = url
         self.key = key
         self.model = model
         self.normalized = normalized
+        self.timeout = timeout
+        self.verify = verify
 
     def _parse_response(
             self,
             data: dict,
-    ) -> dict:
+        ) -> dict:
         if not isinstance(data, dict):
-            raise Exception("embedding 响应格式错误")
+            raise ValueError("Embedding 响应格式错误")
         if "code" in data:
-            code = data.get("code", -1)
-            if code != 0:
-                raise Exception(data.get("msg", "embedding 请求失败"))
-            payload = data.get("data", None)
-            if isinstance(payload, dict) and "data" in payload:
-                return payload
+            if data["code"] != 0:
+                raise ValueError(data.get("msg") or "Embedding 请求失败")
+            payload = data.get("data")
             if isinstance(payload, list):
                 return {
                     "object": "list",
                     "model": data.get("model", ""),
                     "data": payload,
-                    "usage": data.get("usage", {
-                        "prompt_tokens": 0,
-                        "completion_tokens": 0,
-                        "total_tokens": 0,
-                    }),
+                    "usage": data.get("usage", {}),
                 }
-            raise Exception("embedding 响应 data 格式错误")
-        if data.get("object") != "list" or "data" not in data:
-            raise Exception("embedding 响应格式错误")
+            data = payload
+        if (
+            not isinstance(data, dict) or 
+            not isinstance(data.get("data"), list)
+        ):
+            raise ValueError("Embedding 响应 data 格式错误")
         return data
 
-    def __call__(
+    def _post(self, url: str, payload: dict) -> dict:
+        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        response = httpx.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=self.timeout,
+            verify=self.verify,
+            trust_env=False,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def embed(
             self,
             text: str | list[str],
+            normalized: bool | None = None,
             model: str | None = None,
-            **kwargs
-    ):
-        res = requests.post(
-            self.url,
-            json={
-                "input": text,
-                "model": model or self.model,
-                "normalized": self.normalized,
-            },
-            proxies={
-                "http": "",
-                "https": "",
-            },
-        )
-        return self._parse_response(res.json())
+    ) -> dict:
+        return self._parse_response(self._post(self.url, {
+            "input": text,
+            "model": self.model if model is None else model,
+            "normalized": self.normalized if normalized is None else normalized,
+        }))
 
     def compute_score(
             self,
             field: str,
             list_: str | list[str],
     ):
-        url = urljoin(self.url + "/", "score")
-        res = requests.post(
-            url,
-            json={
+        result = self._post(
+            url=urljoin(self.url.rstrip("/") + "/", "score"),
+            payload={
                 "word": field,
                 "text": list_,
             },
-            proxies={
-                "http": "",
-                "https": "",
-            },
         )
-        j = res.json()
-        code = j["code"]
-        if code != 0:
-            raise Exception(j["msg"])
-        data = j["data"]
-        return data
-
-    def encode(
-            self,
-            text: str,
-            **kwargs,
-    ) -> list[dict]:
-        return self(text, **kwargs)["data"]
-
-    def embed(
-            self,
-            text: str | list[str],
-            normalized: bool = True,
-            **kwargs,
-    ):
-        res = requests.post(
-            self.url,
-            json={
-                "input": text,
-                "normalized": normalized,
-                "model": kwargs.get("model", self.model),
-            },
-            proxies={
-                "http": "",
-                "https": "",
-            },
-        )
-        return self._parse_response(res.json())
-
-    def embedding(
-            self,
-            text: str | list[str],
-            normalized: bool = True,
-            **kwargs,
-    ):
-        return self.embed(
-            text=text,
-            normalized=normalized,
-        )
+        if result.get("code") != 0:
+            raise ValueError(result.get("msg") or "相似度计算失败")
+        return result["data"]
 
 
 class Reranker(Model):
@@ -215,12 +149,16 @@ class Reranker(Model):
             self,
             url: str,
             key: str = "",
-            model: str = ""
-    ) -> None:
+            model: str = "",
+            timeout: float = 120,
+            verify: bool = True,
+    ):
         super().__init__()
         self.url = url
         self.key = key
         self.model = model
+        self.timeout = timeout
+        self.verify = verify
 
     def __call__(
             self,
@@ -228,41 +166,52 @@ class Reranker(Model):
             text: str | list[str],
             top_n: int = 5,
     ) -> list[dict]:
-        documents = [
-            str(item or "")
-            for item in util.list_(text)
-        ]
+        documents = [text] if isinstance(text, str) else list(text or [])
         if not documents:
             raise ValueError("重排序文本不能为空")
-        top_n = int(top_n or 0) or len(documents)
-        res = requests.post(
-            url=self.url,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.key}",
-            },
+        documents = [
+            str(item or "") for item in documents
+        ]
+        top_n = int(top_n or len(documents))
+        if top_n < 0:
+            raise ValueError("top_n 不能为负数")
+        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        response = httpx.post(
+            self.url,
+            headers=headers,
             json={
                 "model": self.model,
                 "query": query,
                 "documents": documents,
                 "top_n": min(top_n, len(documents)),
             },
-            proxies={
-                "http": "",
-                "https": "",
-            },
+            timeout=self.timeout,
+            verify=self.verify,
+            trust_env=False,
         )
-        j = res.json()
-        if "results" not in j:
-            error = j.get("error") or {}
-            raise Exception(error.get("message") or "重排序请求失败")
-        data = []
-        for item in j["results"]:
-            data.append({
-                "index": int(item.get("index", 0)),
-                "score": float(item.get("relevance_score") or 0),
-            })
-        return data
+        response.raise_for_status()
+        result = response.json()
+        if (
+            not isinstance(result, dict) or 
+            not isinstance(result.get("results"), list)
+        ):
+            error = (
+                result.get("error") 
+                if isinstance(result, dict) 
+                else None
+            )
+            message = (
+                error.get("message") 
+                if isinstance(error, dict) 
+                else error
+            )
+            raise ValueError(message or "重排序响应格式错误")
+        return [
+            {
+                "index": int(item["index"]), 
+                "score": float(item["relevance_score"])
+            } for item in result["results"]
+        ]
 
 
 class LLM(Model):
@@ -312,6 +261,7 @@ class LLM(Model):
             presence_penalty: float | None = None,
             frequency_penalty: float | None = None,
             repetition_penalty: float | None = None,
+            verify: bool = True,
     ):
         super().__init__()
         self.provider = provider
@@ -327,6 +277,44 @@ class LLM(Model):
         self.presence_penalty = presence_penalty
         self.frequency_penalty = frequency_penalty
         self.repetition_penalty = repetition_penalty
+        self.verify = verify
+
+    def _ssl_options(self) -> dict:
+        host = urlsplit(self.url).hostname or ""
+        try:
+            address = ip_address(host)
+            internal = address.is_private or address.is_loopback
+        except ValueError:
+            internal = host == "localhost"
+        if self.verify and not internal:
+            return {}
+        return {
+            "http_client": httpx.Client(verify=self.verify, trust_env=not internal),
+            "http_async_client": httpx.AsyncClient(verify=self.verify, trust_env=not internal),
+        }
+
+    def copy(
+            self,
+            **kwargs: Any,
+    ) -> LLM:
+        options = {
+            "provider": self.provider,
+            "model": self.model,
+            "url": self.url,
+            "key": self.key,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "thinking": self.thinking,
+            "top_p": self.top_p,
+            "top_k": self.top_k,
+            "min_p": self.min_p,
+            "presence_penalty": self.presence_penalty,
+            "frequency_penalty": self.frequency_penalty,
+            "repetition_penalty": self.repetition_penalty,
+            "verify": self.verify,
+        }
+        options.update(kwargs)
+        return type(self)(**options)
 
     def to_qwen(
         self,
@@ -373,12 +361,7 @@ class LLM(Model):
             else:
                 extra_body.setdefault(name, defaults[name])
         params["extra_body"] = extra_body
-        params["http_client"] = (
-            httpx.Client(verify=False)
-            if self.url.startswith("https")
-            else None
-        )
-        return ChatQwen(**params)
+        return ChatQwen(**params, **self._ssl_options())
 
     def to_deepseek(
         self,
@@ -409,12 +392,7 @@ class LLM(Model):
             },
         }
         params["extra_body"] = extra_body
-        params["http_client"] = (
-            httpx.Client(verify=False)
-            if self.url.startswith("https")
-            else None
-        )
-        return ChatDeepSeek(**params)
+        return _ChatDeepSeek(**params, **self._ssl_options())
 
     def to_openai(
         self,
@@ -430,12 +408,7 @@ class LLM(Model):
             "presence_penalty": self.presence_penalty,
             "frequency_penalty": self.frequency_penalty,
         }
-        params["http_client"] = (
-            httpx.Client(verify=False)
-            if self.url.startswith("https")
-            else None
-        )
-        return ChatOpenAI(**params)
+        return ChatOpenAI(**params, **self._ssl_options())
 
     def to_langchain(
         self,

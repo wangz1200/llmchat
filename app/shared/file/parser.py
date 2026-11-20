@@ -31,7 +31,7 @@ from docling_core.types.doc import (
     TextItem,
 )
 
-from app.shared.model import VLM
+from app.shared.model import LLM
 
 
 SERVER_BASE_URL = "http://<|#SERVER_BASE_URL#|>"
@@ -99,7 +99,7 @@ def _write_html(
         file_path: Path,
         document: DoclingDocument,
         image_paths: dict[str, Path],
-        vlm: VLM | None,
+        vlm: LLM | None,
         base_url: str,
 ) -> str:
     base_url = base_url.rstrip("/")
@@ -251,7 +251,7 @@ def _render_pdf_picture(
 def _convert_office_to_html(
         file_path: str | Path,
         input_format: InputFormat,
-        vlm: VLM | None,
+        vlm: LLM | None,
         base_url: str,
 ) -> str:
     file_path = Path(file_path).absolute()
@@ -355,7 +355,7 @@ def _iter_md_blocks(container: Tag) -> Iterator[str]:
 
 def extract_image_info(
         file_path: str | Path,
-        vlm: VLM,
+        vlm: LLM,
 ) -> str:
     file_path = Path(file_path)
     with Image.open(file_path) as image:
@@ -394,7 +394,7 @@ def extract_image_info(
 
 def convert_docx_to_html(
         file_path: str | Path,
-        vlm: VLM | None = None,
+        vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
     """转换 DOCX，保存 HTML、图片和表格，可选识别图片内容。"""
@@ -408,7 +408,7 @@ def convert_docx_to_html(
 
 def convert_xlsx_to_html(
         file_path: str | Path,
-        vlm: VLM | None = None,
+        vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
     """按工作表顺序导出 XLSX 的 HTML、图片和表格。"""
@@ -422,7 +422,7 @@ def convert_xlsx_to_html(
 
 def convert_pptx_to_html(
         file_path: str | Path,
-        vlm: VLM | None = None,
+        vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
     """按幻灯片顺序导出 PPTX 的 HTML、图片和表格。"""
@@ -436,7 +436,7 @@ def convert_pptx_to_html(
 
 def convert_pdf_to_html(
         file_path: str | Path,
-        vlm: VLM | None = None,
+        vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
     """提取 PDF 的文字、图片和表格，按阅读顺序导出 HTML。"""
@@ -494,7 +494,7 @@ def convert_pdf_to_html(
 
 def convert_file_to_html(
         file_path: str | Path,
-        vlm: VLM | None = None,
+        vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
     """按文件后缀选择转换函数，保存并返回 HTML。"""

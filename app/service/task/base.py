@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import sqlalchemy as sa
 
 from app import shared
-from app.shared.task import TASK_TYPES, task_queue
+from app.shared.task import task_queue
 from app.state import State
 from app.store import TaskLogTable, TaskTable, UserTable
 
@@ -657,9 +657,6 @@ class AddTask:
         ]
         if not values:
             raise ValueError("任务数据不能为空")
-        for item in values:
-            if item.get("type") not in TASK_TYPES:
-                raise ValueError(f"不支持的任务类型: {item.get('type')}")
         self.store.add_task_to_dao(
             data=values,
             update=update,
@@ -694,9 +691,6 @@ class ResetTask:
         )
         if not tasks:
             raise ValueError("任务不存在")
-        for item in tasks:
-            if item.get("task_type") not in TASK_TYPES:
-                raise ValueError(f"不支持的任务类型: {item.get('task_type')}")
         if any(item.get("task_status") == "running" for item in tasks):
             raise ValueError("任务正在执行，不能重复入队")
         values = [

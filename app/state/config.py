@@ -183,7 +183,7 @@ class Embedder:
     normalized: bool
 
     def create(self):
-        inst = shared.model.EmbedderRemote(
+        inst = shared.model.Embedder(
             url=self.url,
             key=self.key,
             model=self.model,
@@ -220,34 +220,52 @@ class LM:
     model: str
     url: str
     key: str
-    max_tokens: int
-    temperature: float
     provider: str = "qwen"
+    temperature: float | None = None
+    max_tokens: int = 16 * 1024
+    thinking: bool = False
+    top_p: float | None = None
+    top_k: int | None = None
+    min_p: float | None = None
+    presence_penalty: float | None = None
+    frequency_penalty: float | None = None
+    repetition_penalty: float | None = None
+    verify: bool = True
+
+    def __post_init__(self):
+        self.type = self.type.strip().lower()
+        if self.type == "vlm":
+            self.type = "llm"
+        self.provider = self.provider.strip().lower()
+        if self.provider not in {"openai", "qwen", "deepseek"}:
+            raise ValueError(f"模型 {self.name} 的 provider 不支持: {self.provider}")
+        for name in ("thinking", "verify"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"模型 {self.name} 的 {name} 必须是布尔值")
+
+    @property
+    def family(self) -> str:
+        return self.provider
 
     def create(self):
-        inst = None
-        match self.type.lower():
-            case "llm":
-                inst = shared.model.LLM(
-                    provider=self.provider,
-                    url=self.url,
-                    key=self.key,
-                    model=self.model,
-                    max_tokens=self.max_tokens,
-                    temperature=self.temperature
-                )
-            case "vlm":
-                inst = shared.model.VLM(
-                    provider=self.provider,
-                    url=self.url,
-                    key=self.key,
-                    model=self.model,
-                    max_tokens=self.max_tokens,
-                    temperature=self.temperature
-                )
-            case _:
-                raise NotImplementedError
-        return inst
+        if self.type != "llm":
+            raise ValueError(f"模型 {self.name} 的 type 不支持: {self.type}")
+        return shared.model.LLM(
+            provider=self.provider,
+            model=self.model,
+            url=self.url,
+            key=self.key,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            thinking=self.thinking,
+            top_p=self.top_p,
+            top_k=self.top_k,
+            min_p=self.min_p,
+            presence_penalty=self.presence_penalty,
+            frequency_penalty=self.frequency_penalty,
+            repetition_penalty=self.repetition_penalty,
+            verify=self.verify,
+        )
 
 
 @dataclass
@@ -371,9 +389,17 @@ class Config:
                 model=lm_data["model"],
                 url=lm_data["url"],
                 key=lm_data["key"],
-                max_tokens=lm_data["max_tokens"],
-                temperature=lm_data["temperature"],
-                provider=str(lm_data.get("provider") or "qwen").strip().lower(),
+                provider=str(lm_data.get("provider") or lm_data.get("family") or "qwen"),
+                temperature=lm_data.get("temperature"),
+                max_tokens=lm_data.get("max_tokens", 16 * 1024),
+                thinking=lm_data.get("thinking", False),
+                top_p=lm_data.get("top_p"),
+                top_k=lm_data.get("top_k"),
+                min_p=lm_data.get("min_p"),
+                presence_penalty=lm_data.get("presence_penalty"),
+                frequency_penalty=lm_data.get("frequency_penalty"),
+                repetition_penalty=lm_data.get("repetition_penalty"),
+                verify=lm_data.get("verify", True),
             )
             lm_dict[lm.name] = lm
         return cls(

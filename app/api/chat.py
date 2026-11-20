@@ -31,7 +31,8 @@ class ChatReq(BaseModel):
     thinking: bool = False
     kb: str | int | bool | None = True
     db: str | int | list[str | int] | bool | None = None
-    score: float = Field(default=0.5, ge=0, le=1)
+    wiki_score: float = Field(default=0.5, ge=0, le=1)
+    chunk_score: float = Field(default=0.5, ge=0, le=1)
     filter_chunk: bool = False
 
 
@@ -91,13 +92,18 @@ def _latest_user_content(
 async def delete_session_req(
         r: fa.Request,
         session_id: str | int,
+        with_log: bool = True,
 ) -> Result:
     result = Result()
     try:
         id_ = _user_id(r)
+        current_id = _normalize_session_id(session_id)
+        if not isinstance(current_id, int) or current_id <= 0:
+            raise ValueError("会话ID格式错误")
         chat_service.store.delete_chat_session_from_dao(
-            session_id=session_id,
+            session_id=current_id,
             user_id=id_,
+            with_log=with_log,
         )
     except Exception as ex:
         result.code = -1
@@ -216,7 +222,8 @@ async def chat_req(
             thinking=req.thinking,
             kb=req.kb,
             db=req.db,
-            score=req.score,
+            wiki_score=req.wiki_score,
+            chunk_score=req.chunk_score,
             filter_chunk=req.filter_chunk,
         ),
         headers=STREAM_HEADERS,

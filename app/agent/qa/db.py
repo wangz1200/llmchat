@@ -171,18 +171,11 @@ class DbAgent:
             max_tokens: int = 32_000,
     ):
         llm = self.state.lm[model]
-        config = (
-            self.state.config.lm[model] 
-            if self.state.config 
-            else None
-        )
-        provider = str(getattr(config, "provider")).strip().lower()
-        model = getattr(llm, f"to_{provider}")(
+        return llm.copy(
             thinking=thinking,
             temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        return model
+            max_tokens=max_tokens or llm.max_tokens,
+        ).to_langchain()
 
     def _check(self):
         if self.engine:

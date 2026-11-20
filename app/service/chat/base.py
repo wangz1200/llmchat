@@ -216,6 +216,8 @@ class DeleteChatSessionFromDao:
             session_id: str | int | list[str | int] | None = None,
             user_id: str | int | None = None,
             tx: sa.Connection | None = None,
+            *,
+            with_log: bool = False,
     ) -> None:
         t_session = self.state.dao.table.get(
             name=ChatSessionTable.TABLE_NAME,
@@ -235,6 +237,14 @@ class DeleteChatSessionFromDao:
         with self.state.dao.begin(
             tx=tx,
         ) as tx_:
+            if with_log:
+                t_log = self.state.dao.table.get(name=ChatLogTable.TABLE_NAME)
+                sessions = self.state.dao.select(t_session.c.id).where(*conditions)
+                tx_.execute(
+                    self.state.dao.delete(t_log).where(
+                        t_log.c.session_id.in_(sessions),
+                    ),
+                )
             tx_.execute(stmt)
 
 

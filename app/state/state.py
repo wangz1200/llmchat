@@ -21,12 +21,20 @@ class State:
     @property
     def public_dir(self) -> Path:
         default_root = Path(__file__).resolve().parents[2]
-        root_path = (self.config.root.path or "").strip() if self.config and self.config.root else ""
+        root_path = (
+            (self.config.root.path or "").strip() 
+            if self.config and self.config.root 
+            else ""
+        )
         if not root_path:
             base_dir = default_root
         else:
             configured = Path(root_path).expanduser()
-            base_dir = configured if configured.is_absolute() else (default_root / configured).resolve()
+            base_dir = (
+                configured 
+                if configured.is_absolute() 
+                else (default_root / configured).resolve()
+            )
         return base_dir / "public"
 
     @property

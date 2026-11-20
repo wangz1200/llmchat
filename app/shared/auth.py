@@ -12,7 +12,7 @@ __all__ = (
 class Auth:
 
     SECRET_KEY = "llmchat"
-    ALGORITHM = "HS384"
+    ALGORITHM = "HS256"
     TIMEDELTA = datetime.timedelta(hours=24)
 
     def __init__(
