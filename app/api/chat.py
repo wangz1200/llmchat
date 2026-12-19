@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+
 import fastapi as fa
-from pydantic import BaseModel, Field
+from anyio import CancelScope
+from pydantic import AliasChoices, BaseModel, Field, StrictBool, StrictInt
 from sse_starlette import EventSourceResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Receive, Scope, Send
 
 from app import shared
 from app.api.base import Result
@@ -20,20 +24,44 @@ STREAM_HEADERS = {
 }
 
 
+class _ChatResponse(EventSourceResponse):
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # 发送片段时断连，生成器仍停在 yield，需要显式关闭以保存已生成的回答。
+            with CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
 class ChatReq(BaseModel):
 
-    content: str = ""
+    content: str
+    model: str
     messages: dict | list[dict] | None = None
     session_id: str | int = 0
-    model: str = "llm"
-    max_tokens: int = Field(default=0, ge=0)
+    max_tokens: int = Field(default=16 * 1024, ge=0)
     recursion_limit: int = Field(default=32, ge=1)
     thinking: bool = False
-    kb: str | int | bool | None = True
+    kb: str | StrictInt | list[str | StrictInt] | StrictBool | None = Field(
+        default=True,
+        description="true 查询全部授权知识库，指定知识库 ID 或 ID 列表可限定范围，false 关闭知识库检索",
+    )
     db: str | int | list[str | int] | bool | None = None
-    wiki_score: float = Field(default=0.5, ge=0, le=1)
-    chunk_score: float = Field(default=0.5, ge=0, le=1)
-    filter_chunk: bool = False
+    chunk_score: float = Field(
+        default=0.7,
+        ge=0,
+        le=1,
+        validation_alias=AliasChoices("chunk_score", "score", "embedding_score"),
+        description="向量检索的最低相似度，默认 0.7。",
+    )
+    rerank_score: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="父片段最低精排分数，默认 0.8，等于阈值时保留。",
+    )
 
 
 def _user_id(
@@ -46,16 +74,6 @@ def _user_id(
             detail="用户未登录",
         )
     return user_id
-
-
-def _request_authorization(
-        r: fa.Request,
-) -> str:
-    authorization = str(r.headers.get("authorization") or "").strip()
-    if authorization:
-        return authorization
-    token = str(r.query_params.get("token") or "").strip()
-    return f"Bearer {token}" if token else ""
 
 
 def _normalize_session_id(
@@ -145,6 +163,39 @@ async def get_chat_session_list_req(
     return result
 
 
+def _attach_kb_events(
+        logs: list[dict],
+) -> None:
+    """按本轮用户消息关联工具状态和引用，避免重复存储父片段正文。"""
+    answers = {}
+    calls = {}
+    references = {}
+    for row in logs:
+        extra = row.get("extra") or {}
+        if (
+            not isinstance(extra, dict) or
+            extra.get("engine") != "kb" or
+            not extra.get("user_log_id")
+        ):
+            continue
+        key = (row["session_id"], str(extra["user_log_id"]))
+        match row["role"]:
+            case "assistant":
+                answers[key] = extra
+            case "tool" if extra.get("tool_call_id"):
+                calls.setdefault(key, {})[extra["tool_call_id"]] = extra
+            case "reference":
+                try:
+                    references[key] = json.loads(row["content"])
+                except json.JSONDecodeError:
+                    continue
+    for key, extra in answers.items():
+        if key in calls:
+            extra["tools"] = {"calls": list(calls[key].values())}
+        if key in references:
+            extra["references"] = references[key]
+
+
 async def get_chat_log_req(
         r: fa.Request,
         log_id: str | int | list[str | int] | None = fa.Query(default=None),
@@ -158,6 +209,7 @@ async def get_chat_log_req(
             session_id=session_id,
             user_id=user_id,
         )
+        _attach_kb_events(list_)
         res.data = {
             "list": list_,
         }
@@ -181,6 +233,7 @@ async def get_chat_log_list_req(
             page_no=1,
             page_size=1000,
         )
+        _attach_kb_events(list_)
         result.data = {
             "total": total,
             "list": list_,
@@ -203,28 +256,29 @@ async def chat_req(
         )
     user_id = _user_id(r)
     if req.db and not req.kb:
-        users = await run_in_threadpool(user_service.store.query_user_from_dao, user_id=user_id)
+        users = await run_in_threadpool(
+            user_service.store.query_user_from_dao,
+            user_id=user_id,
+        )
         if not any(row["user_type"] == "admin" for row in users):
             raise fa.HTTPException(
                 status_code=fa.status.HTTP_403_FORBIDDEN,
                 detail="数据问答仅对管理员开放",
             )
     session_id = _normalize_session_id(req.session_id) or shared.sid.new()
-    return EventSourceResponse(
+    return _ChatResponse(
         chat_service.chat(
             content=content,
             session_id=session_id,
             user_id=user_id,
-            authorization=_request_authorization(r),
-            llm=req.model,
+            model=req.model,
             max_tokens=req.max_tokens,
             recursion_limit=req.recursion_limit,
             thinking=req.thinking,
             kb=req.kb,
             db=req.db,
-            wiki_score=req.wiki_score,
             chunk_score=req.chunk_score,
-            filter_chunk=req.filter_chunk,
+            rerank_score=req.rerank_score,
         ),
         headers=STREAM_HEADERS,
     )

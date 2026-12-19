@@ -42,6 +42,13 @@ class State:
         return self.public_dir / "files"
 
     @property
+    def kb_url(self) -> str:
+        """获取知识库文件权限查询地址。"""
+        if self.config is None:
+            raise RuntimeError("系统配置尚未初始化")
+        return self.config.kb.url
+
+    @property
     def public_url(self) -> str:
         if self.config is None:
             raise RuntimeError("系统配置尚未初始化")

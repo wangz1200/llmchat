@@ -54,6 +54,7 @@ redis:
   password: gxAI!@3456
   name: llmchat
 
+
 embedder:
   type: remote
   url: http://10.133.95.149:21000/v1/embeddings
@@ -62,6 +63,16 @@ embedder:
   use_gpu: True
   device: cuda:0
   normalized: True
+
+
+# embedder:
+#   type: remote
+#   url: http://192.168.255.14:21000/v1/embeddings
+#   key: EMPTY
+#   model: microsoft/harrier-oss-v1-0.6b
+#   use_gpu: False
+#   device: cpu
+#   normalized: True
 
 
 reranker:
@@ -76,24 +87,6 @@ reranker:
 
 lm:
   - type: llm
-    name: qwen3_5-122b-a10b-ali
-    provider: qwen
-    model: qwen3.5-122b-a10b
-    url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    key: sk-989b8440569d4085872b19e42ca4757b
-    max_tokens: 32768
-    temperature: null
-
-  - type: llm
-    name: qwen3_8-27b-ali
-    provider: qwen
-    model: qwen3.8-27b
-    url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    key: sk-989b8440569d4085872b19e42ca4757b
-    max_tokens: 32768
-    temperature: null
-
-  - type: llm
     name: qwen3_8-27b-gx
     provider: qwen
     model: qwen38-27b
@@ -101,18 +94,39 @@ lm:
     key: sk-xZXsI2rTOiO30vfKN7PerXRMDYp6oSkVKYN9_pGapMU
     max_tokens: 32768
     temperature: null
+    reasoning_effort: high
     verify: false
+
+  # - type: llm
+  #   name: qwen3_8-27b-ali
+  #   provider: qwen
+  #   model: qwen3.8-27b
+  #   url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  #   key: sk-989b8440569d4085872b19e42ca4757b
+  #   max_tokens: 32768
+  #   temperature: null
+  #   reasoning_effort: high
+
+  # - type: llm
+  #   name: qwen3_5-122b-a10b-ali
+  #   provider: qwen
+  #   model: qwen3.5-122b-a10b
+  #   url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  #   key: sk-989b8440569d4085872b19e42ca4757b
+  #   max_tokens: 32768
+  #   temperature: null
+  #   reasoning_effort: high
 
   - type: llm
     name: deepseek-flash
     provider: deepseek
     model: deepseek-flash
     url: https://api.deepseek.com
-    key: sk-06a70dff61d645fc97163226a4386146
+    key: sk-4a8ad9743fb34dcfab4fbd5171dab68b
     max_tokens: 32768
     temperature: null
+    reasoning_effort: high
 
-    
-domain:
-  kb_url: http://127.0.0.1/kb/check
-  db_url: http://127.0.0.1/db/check
+
+kb:
+  url: http://192.168.254.37/proxy1/qa/docFile/getFileIdsByUser

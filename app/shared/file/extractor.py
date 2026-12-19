@@ -70,12 +70,14 @@ def extract_info_with_llm(
             ),
         }
     ]
-    response = llm.chat(
-        messages=messages,
-        stream=False,
-        temperature=0,
-    )
-    content = response.choices[0].message.content
+    response = llm.to_langchain(temperature=0).invoke(messages)
+    content = response.content
+    if isinstance(content, list):
+        content = "".join(
+            part if isinstance(part, str) else str(part.get("text") or "")
+            for part in content
+            if isinstance(part, str) or (isinstance(part, dict) and part.get("type") == "text")
+        )
     return (content or "").strip()
 
 

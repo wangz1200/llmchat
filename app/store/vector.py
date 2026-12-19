@@ -84,6 +84,7 @@ class KbVectorStore(VectorStore):
     """文件和文件切片使用的知识库 collection。"""
 
     type = "kb"
+    TEXT_MAX_BYTES = 65_535
 
     @classmethod
     def columns(
@@ -125,7 +126,7 @@ class KbVectorStore(VectorStore):
         schema.add_field(
             field_name="text",
             datatype=pm.DataType.VARCHAR,
-            max_length=65535,
+            max_length=cls.TEXT_MAX_BYTES,
             default_value="无",
         )
         return schema, cls.index(client)

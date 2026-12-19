@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import sqlalchemy as sa
 
 from app import shared
-from app.shared.task import task_queue
+from app.shared.task import normalize_task_type, task_queue
 from app.state import State
 from app.store import TaskLogTable, TaskTable, UserTable
 
@@ -206,6 +206,8 @@ class UpdateTaskToDao:
             }
             if not value:
                 raise ValueError("任务更新字段不能为空")
+            if "type" in value:
+                value["type"] = normalize_task_type(value["type"])
             updates.append({
                 "id": id_,
                 "value": value,
@@ -657,6 +659,8 @@ class AddTask:
         ]
         if not values:
             raise ValueError("任务数据不能为空")
+        for item in values:
+            item["type"] = normalize_task_type(item.get("type"))
         self.store.add_task_to_dao(
             data=values,
             update=update,
@@ -697,7 +701,7 @@ class ResetTask:
             {
                 "id": item["task_id"],
                 "name": item["task_name"],
-                "type": item["task_type"],
+                "type": normalize_task_type(item["task_type"]),
                 "status": "waitting",
                 "data": item["task_data"],
                 "remark": item["task_remark"],

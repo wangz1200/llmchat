@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
 import os
 import re
+from contextlib import contextmanager
+from types import ModuleType
 from typing import Iterator
+
 import sqlalchemy as sa
+from sqlalchemy.dialects import registry
 from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
 
 
 __all__ = (
@@ -250,6 +255,36 @@ class MySQL(DAO):
         return stmt
 
 
+def _pg_connect_args(**kwargs) -> dict:
+    args = dict(kwargs.get("ssl_args") or {})
+    args.update(kwargs.get("connect_args") or {})
+    schema = str(kwargs.get("schema") or "").strip()
+    if schema:
+        identifier = '"' + schema.replace('"', '""') + '"'
+        identifier = re.sub(r"([\\\s])", r"\\\1", identifier)
+        options = str(args.get("options", os.getenv("PGOPTIONS")) or "").strip()
+        args["options"] = f"{options} -csearch_path={identifier}".strip()
+    return args
+
+
+def _pg_insert(
+        table: sa.Table,
+        update: bool | None,
+        expected: list[str] | None,
+) -> sa.Insert:
+    stmt = pg_insert(table)
+    if update is False:
+        return stmt.on_conflict_do_nothing()
+    if update is True:
+        if expected is None:
+            expected = [column.key for column in table.columns if not column.primary_key]
+        return stmt.on_conflict_do_update(
+            index_elements=table.primary_key.columns,
+            set_={name: stmt.excluded[name] for name in expected},
+        )
+    return stmt
+
+
 class Postgres(DAO):
 
     def __init__(
@@ -272,49 +307,45 @@ class Postgres(DAO):
             **kwargs,
         )
 
-    def parse_connect_args(self, **kwargs):
-        args = dict(kwargs.get("ssl_args", {}) or {})
-        args.update(kwargs.get("connect_args", {}) or {})
-        schema = str(kwargs.get("schema") or "").strip()
-        if schema:
-            identifier = '"' + schema.replace('"', '""') + '"'
-            identifier = re.sub(r"([\\\s])", r"\\\1", identifier)
-            options = str(args.get("options", os.getenv("PGOPTIONS")) or "").strip()
-            args["options"] = f"{options} -csearch_path={identifier}".strip()
-        return args or None
+    def parse_connect_args(self, **kwargs) -> dict | None:
+        return _pg_connect_args(**kwargs) or None
 
     def insert(
             self,
             table: sa.Table,
             update: bool | None = None,
-            expected: list | None = None,
-    ):
-        """
-        PostgreSQL INSERT 语句构建器
-
-        Args:
-            update: True 表示 ON CONFLICT DO UPDATE (upsert),
-                    False 表示 ON CONFLICT DO NOTHING,
-                    None 表示普通 INSERT
-            expected: upsert 时指定要更新的列，None 则更新所有列（除主键）
-        """
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-        stmt = pg_insert(table)
-        if update is True:
-            # upsert: ON CONFLICT DO UPDATE
-            if expected is None:
-                # 更新所有列（除主键）
-                update_dict = {c.name: c for c in stmt.excluded if not c.primary_key}
-            else:
-                update_dict = {c: stmt.excluded[c] for c in expected}
-            stmt = stmt.on_conflict_do_update(index_elements=table.primary_key.columns, set_=update_dict)
-        elif update is False:
-            # ON CONFLICT DO NOTHING
-            stmt = stmt.on_conflict_do_nothing()
-        return stmt
+            expected: list[str] | None = None,
+    ) -> sa.Insert:
+        return _pg_insert(table, update, expected)
 
 
-class Kingbase(Postgres):
+class KingbaseDialect(PGDialect_psycopg2):
+    """仅在创建金仓引擎时加载 ksycopg2 及其类型适配器。"""
+
+    name = "kingbase"
+    driver = "ksycopg2"
+    supports_statement_cache = True
+
+    @classmethod
+    def import_dbapi(cls) -> ModuleType:
+        import ksycopg2
+        return ksycopg2
+
+    @property
+    def _psycopg2_extensions(self) -> ModuleType:
+        from ksycopg2 import extensions
+        return extensions
+
+    @property
+    def _psycopg2_extras(self) -> ModuleType:
+        from ksycopg2 import extras
+        return extras
+
+
+registry.register("kingbase.ksycopg2", __name__, "KingbaseDialect")
+
+
+class Kingbase(DAO):
 
     @staticmethod
     def _get_server_version_info(
@@ -337,7 +368,7 @@ class Kingbase(Postgres):
             user="root",
             password="root",
             name="kingbase",
-            driver="postgresql+psycopg2",
+            driver="kingbase+ksycopg2",
             **kwargs,
     ):
         super().__init__(
@@ -346,22 +377,24 @@ class Kingbase(Postgres):
             user=user,
             password=password,
             name=name,
-            driver=driver or "postgresql+psycopg2",
+            driver=driver or "kingbase+ksycopg2",
             **kwargs,
         )
         self.client.dialect._get_server_version_info = (
             self._get_server_version_info
         )
 
-    def parse_connect_args(self, **kwargs):
-        args = super().parse_connect_args(**kwargs) or {}
-        options = [str(args.get("options", "") or "").strip()]
-        # Kingbase Oracle compatibility mode otherwise converts '' to NULL,
-        # which breaks NOT NULL text columns whose application default is ''.
-        options.append("-cora_input_emptystr_isnull=off")
-        args["options"] = " ".join(
-            option
-            for option in options
-            if option
-        )
-        return args or None
+    def parse_connect_args(self, **kwargs) -> dict:
+        args = _pg_connect_args(**kwargs)
+        options = str(args.get("options") or "").strip()
+        # 避免金仓 Oracle 兼容模式将空字符串转为 NULL。
+        args["options"] = f"{options} -cora_input_emptystr_isnull=off".strip()
+        return args
+
+    def insert(
+            self,
+            table: sa.Table,
+            update: bool | None = None,
+            expected: list[str] | None = None,
+    ) -> sa.Insert:
+        return _pg_insert(table, update, expected)

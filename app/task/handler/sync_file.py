@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from app import shared
+from app.agent import file as file_agent
 from app.service.task.base import Task
-from app.agent.file import SyncFileAgent
 
 
 class SyncFileTask(Task):
@@ -42,7 +42,7 @@ class SyncFileTask(Task):
         vector = str(data.get("vector") or "").strip()
         if vector in ("", "default"):
             vector = self._kb_collection()
-        agent = SyncFileAgent(
+        agent = file_agent.SyncFileAgent(
             state=self.state,
             file_id=file_id,
             model=llm,

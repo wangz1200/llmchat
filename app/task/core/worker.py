@@ -7,11 +7,11 @@ import time
 from typing import Any
 
 from app import shared
-from app.shared.task import TASK_TYPES, task_queue
+from app.shared.task import normalize_task_type, task_queue
 from app.state import State
 from app.store import TaskTable
 from app.service.task.base import TaskStore
-from ..handler import ReportTask, SyncFileTask
+from ..handler import SyncFileTask
 from .runtime import LIMIT_TABLE
 
 
@@ -34,20 +34,18 @@ class TaskWorker:
             retry_delay: float = 3,
     ) -> None:
         self.state = state
-        if task_type not in TASK_TYPES:
-            raise ValueError(f"不支持的任务类型: {task_type}")
         if concurrency <= 0 or poll_timeout <= 0 or retry_delay <= 0:
             raise ValueError("并发上限、轮询超时和重试间隔必须大于 0")
-        self.task_type = task_type
+        self.task_type = normalize_task_type(task_type)
         self.concurrency = concurrency
         self.base_queue = str(queue or state.config.redis.name).strip()
         if not self.base_queue:
             raise ValueError("任务队列名称不能为空")
-        self.queue = task_queue(self.base_queue, task_type)
+        self.queue = task_queue(self.base_queue, self.task_type)
         self.poll_timeout = poll_timeout
         self.retry_delay = retry_delay
         self.store = TaskStore(state=state)
-        self.handler = SyncFileTask if task_type == "file.sync" else ReportTask
+        self.handler = SyncFileTask
         self.stop_event = threading.Event()
 
     def _add_log(self, task_id: int, user_id: int, status: str, remark: str) -> None:

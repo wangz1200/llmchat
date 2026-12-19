@@ -277,6 +277,7 @@ class QueryChatLogFromDao:
         ).order_by(
             t_log.c.order,
             t_log.c.created_at,
+            t_log.c.id,
         )
         conditions = []
         if log_id:
@@ -290,6 +291,8 @@ class QueryChatLogFromDao:
             conditions.append(t_log.c.created_by.in_(v_))
         if roles:
             conditions.append(t_log.c.role.in_(roles))
+        else:
+            stmt = stmt.where(t_log.c.role != "summary")
         if not conditions:
             raise Exception("查询参数不能为空")
         stmt = stmt.where(*conditions)
@@ -343,7 +346,7 @@ class QueryChatLogListFromDao:
         if user_id:
             v_ = shared.util.list_(user_id)
             conditions.append(t_log.c.created_by.in_(v_))
-        stmt = stmt.where(*conditions)
+        stmt = stmt.where(t_log.c.role != "summary", *conditions)
         total_stmt = self.state.dao.select(
             sa.func.count(),
         ).select_from(
@@ -352,6 +355,7 @@ class QueryChatLogListFromDao:
         stmt = stmt.order_by(
             t_log.c.order,
             t_log.c.created_at,
+            t_log.c.id,
         ).offset(
             page_size * (page_no - 1),
         ).limit(

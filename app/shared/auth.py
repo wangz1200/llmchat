@@ -74,8 +74,10 @@ class Auth:
             if not ts:
                 ts = req.query_params.get("token", "")
             claims = self.parse(ts.split(" ")[-1])
-            if "user_id" not in claims and claims.get("id"):
-                claims["user_id"] = claims["id"]
+            # 当前令牌缺少用户 ID 时也要覆盖旧会话中的身份。
+            claims["user_id"] = (
+                claims.get("user_id") or claims.get("id") or claims.get("userId")
+            )
             if "user" not in claims and claims.get("username"):
                 claims["user"] = claims["username"]
             req.session.update(claims)

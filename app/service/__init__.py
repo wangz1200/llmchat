@@ -12,8 +12,6 @@ from app.store import (
     FileChunkTable,
     FileTable,
     PasswordTable,
-    ReportTable,
-    ReportTemplateTable,
     TaskLogTable,
     TaskTable,
     UserTable,
@@ -29,8 +27,6 @@ STORE_TABLES = (
     FileChunkTable,
     TaskTable,
     TaskLogTable,
-    ReportTable,
-    ReportTemplateTable,
 )
 
 

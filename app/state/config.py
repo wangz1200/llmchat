@@ -27,9 +27,14 @@ class Server:
 
 
 @dataclass
+class KB:
+
+    url: str = ""
+
+
+@dataclass
 class Domain:
 
-    kb_url: str = ""
     db_url: str = ""
 
 
@@ -231,6 +236,8 @@ class LM:
     frequency_penalty: float | None = None
     repetition_penalty: float | None = None
     verify: bool = True
+    use_responses_api: bool | None = None
+    reasoning_effort: str = shared.model.LLM.DEFAULT_REASONING_EFFORT
 
     def __post_init__(self):
         self.type = self.type.strip().lower()
@@ -242,6 +249,10 @@ class LM:
         for name in ("thinking", "verify"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"模型 {self.name} 的 {name} 必须是布尔值")
+        if self.use_responses_api is not None and not isinstance(self.use_responses_api, bool):
+            raise ValueError(f"模型 {self.name} 的 use_responses_api 必须是布尔值或 null")
+        if self.reasoning_effort not in shared.model.LLM.REASONING_EFFORTS:
+            raise ValueError(f"模型 {self.name} 的 reasoning_effort 不支持: {self.reasoning_effort!r}")
 
     @property
     def family(self) -> str:
@@ -265,6 +276,8 @@ class LM:
             frequency_penalty=self.frequency_penalty,
             repetition_penalty=self.repetition_penalty,
             verify=self.verify,
+            use_responses_api=self.use_responses_api,
+            reasoning_effort=self.reasoning_effort,
         )
 
 
@@ -281,6 +294,7 @@ class Config:
     embedder: Embedder
     reranker: Reranker
     lm: dict[str, LM] = field(default_factory=dict)
+    kb: KB = field(default_factory=KB)
 
     @classmethod
     def load_from_yaml(
@@ -304,8 +318,13 @@ class Config:
         if not isinstance(domain_data, dict):
             raise ValueError("配置中的 domain 段必须是对象")
         domain = Domain(
-            kb_url=str(domain_data.get("kb_url") or "").strip(),
             db_url=str(domain_data.get("db_url") or "").strip(),
+        )
+        kb_data = data.get("kb", {})
+        if not isinstance(kb_data, dict):
+            raise ValueError("配置中的 kb 段必须是对象")
+        kb = KB(
+            url=str(kb_data.get("url") or "").strip(),
         )
         dao_data = data.get("dao")
         if not isinstance(dao_data, dict):
@@ -400,6 +419,8 @@ class Config:
                 frequency_penalty=lm_data.get("frequency_penalty"),
                 repetition_penalty=lm_data.get("repetition_penalty"),
                 verify=lm_data.get("verify", True),
+                use_responses_api=lm_data.get("use_responses_api"),
+                reasoning_effort=lm_data.get("reasoning_effort", LM.reasoning_effort),
             )
             lm_dict[lm.name] = lm
         return cls(
@@ -412,5 +433,6 @@ class Config:
             redis=redis,
             embedder=embedder,
             reranker=reranker,
-            lm=lm_dict
+            lm=lm_dict,
+            kb=kb,
         )

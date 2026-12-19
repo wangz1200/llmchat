@@ -4,6 +4,7 @@ from html import escape
 from pathlib import Path
 from threading import Lock
 from typing import Iterator
+
 from PIL import Image
 import pymupdf
 from bs4 import BeautifulSoup, Comment, Doctype, NavigableString, Tag
@@ -106,7 +107,10 @@ def _write_html(
     html = document.export_to_html(
         image_mode=ImageRefMode.REFERENCED,
     )
-    soup = BeautifulSoup(html, "html.parser")
+    soup = BeautifulSoup(
+        html,
+        "html.parser",
+    )
     images = soup.find_all("img")
     for image in images:
         name = Path(str(image["src"]).replace("\\", "/")).name
@@ -154,7 +158,12 @@ def _pdf_region(
         page.rect.width / size.width,
         page.rect.height / size.height,
     )
-    region = pymupdf.Rect(bbox.l, bbox.t, bbox.r, bbox.b) * scale
+    region = pymupdf.Rect(
+        bbox.l,
+        bbox.t,
+        bbox.r,
+        bbox.b,
+    ) * scale
     return page, region & page.rect
 
 
@@ -171,14 +180,18 @@ def _recover_pdf_tables(
             )
         ):
             continue
-        page, region = _pdf_region(pdf, document, table.prov[0])
+        page, region = _pdf_region(
+            pdf,
+            document,
+            table.prov[0],
+        )
         if region.is_empty:
             continue
         clip = (region + (-5, -5, 5, 5)) & page.rect
         # PyMuPDF shares state between find_tables() and Table.extract().
         with _PDF_TABLE_LOCK:
             candidates = page.find_tables(
-                clip=clip, 
+                clip=clip,
                 strategy="lines_strict",
             ).tables
             if len(candidates) != 1:
@@ -196,7 +209,11 @@ def _recover_pdf_tables(
             for row in rows
         ):
             continue
-        if not any(cell.strip() for row in rows for cell in row):
+        if not any(
+            cell.strip()
+            for row in rows
+            for cell in row
+        ):
             continue
         table.data = TableData(
             num_rows=len(rows),
@@ -215,7 +232,10 @@ def _recover_pdf_tables(
         )
 
 
-def _preserve_pdf_picture_headings(document: DoclingDocument, picture: PictureItem) -> None:
+def _preserve_pdf_picture_headings(
+        document: DoclingDocument,
+        picture: PictureItem,
+) -> None:
     # The HTML exporter does not emit ordinary children of a picture.
     for ref in picture.children:
         item = ref.resolve(document)
@@ -234,7 +254,11 @@ def _render_pdf_picture(
 ) -> Image.Image | None:
     if not picture.prov:
         return None
-    page, region = _pdf_region(pdf, document, picture.prov[0])
+    page, region = _pdf_region(
+        pdf,
+        document,
+        picture.prov[0],
+    )
     if region.is_empty:
         return None
     pixmap = page.get_pixmap(
@@ -276,10 +300,13 @@ def _convert_office_to_html(
                 sheet.content_layer == ContentLayer.BODY
             ):
                 document.add_heading(
-                    text=sheet.name, 
+                    text=sheet.name,
                     parent=sheet,
                 )
-                sheet.children.insert(0, sheet.children.pop())
+                sheet.children.insert(
+                    0,
+                    sheet.children.pop(),
+                )
     media_dir = file_path.parent / "media"
     media_dir.mkdir(
         parents=True,
@@ -309,18 +336,41 @@ def _convert_office_to_html(
     )
 
 
-def _md_inline(node: Tag | NavigableString) -> str:
+def _md_inline(
+        node: Tag | NavigableString,
+) -> str:
     if isinstance(node, NavigableString):
-        text = re.sub(r"[ \t\r\n\f]+", " ", str(node))
-        text = re.sub(r"([\\`*_\[\]#])", r"\\\1", text)
-        text = re.sub(r"^( *)([-+])(?= |$|(?: *-){2,} *$)", r"\1\\\2", text)
-        text = re.sub(r"^( *[0-9]{1,9})([.)])(?= |$)", r"\1\\\2", text)
-        return escape(text, quote=False)
+        text = re.sub(
+            r"[ \t\r\n\f]+",
+            " ",
+            str(node),
+        )
+        text = re.sub(
+            r"([\\`*_\[\]#])",
+            r"\\\1",
+            text,
+        )
+        text = re.sub(
+            r"^( *)([-+])(?= |$|(?: *-){2,} *$)",
+            r"\1\\\2",
+            text,
+        )
+        text = re.sub(
+            r"^( *[0-9]{1,9})([.)])(?= |$)",
+            r"\1\\\2",
+            text,
+        )
+        return escape(
+            text,
+            quote=False,
+        )
     # Blank lines inside a raw HTML block can terminate it in Markdown.
     return str(node).replace("\r", "&#13;").replace("\n", "&#10;")
 
 
-def _iter_md_blocks(container: Tag) -> Iterator[str]:
+def _iter_md_blocks(
+        container: Tag,
+) -> Iterator[str]:
     headings = {"h1", "h2", "h3", "h4", "h5", "h6"}
     containers = {"html", "body", "main", "div", "section", "article", "aside", "header", "footer"}
     preserved_blocks = {"table", "figure", "img", "ul", "ol", "dl", "pre", "blockquote", "hr"}
@@ -342,7 +392,10 @@ def _iter_md_blocks(container: Tag) -> Iterator[str]:
             node.name in headings or
             node.name == "p"
         ):
-            text = "".join(_md_inline(child) for child in node.children).strip()
+            text = "".join(
+                _md_inline(child)
+                for child in node.children
+            ).strip()
             if text:
                 if node.name in headings:
                     text = f"{'#' * int(node.name[1])} {text}"
@@ -365,27 +418,29 @@ def extract_image_info(
     image_data = base64.b64encode(
         file_path.read_bytes()
     ).decode("ascii")
-    response = vlm.to_langchain().invoke([
-        {
-            "role": "system",
-            "content": IMAGE_DESCRIPTION_PROMPT,
-        },
-        {
-            "role": "user",
-            "content": [
-                {
-                    "type": "text",
-                    "text": "请说明这张图片展示了什么，以及图中有哪些有助于理解主题的关系。",
-                },
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:{mime_type};base64,{image_data}",
+    response = vlm.to_langchain().invoke(
+        [
+            {
+                "role": "system",
+                "content": IMAGE_DESCRIPTION_PROMPT,
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "请说明这张图片展示了什么，以及图中有哪些有助于理解主题的关系。",
                     },
-                },
-            ],
-        },
-    ])
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{mime_type};base64,{image_data}",
+                        },
+                    },
+                ],
+            },
+        ],
+    )
     description = response.text.strip()
     if not description:
         raise ValueError(f"图片内容提取为空: {file_path.name}")
@@ -522,9 +577,14 @@ def convert_html_to_md_list(
         html: str,
 ) -> list[str]:
     """按 HTML 阅读顺序返回可拼接的 Markdown 片段。"""
-    soup = BeautifulSoup(html, "html.parser")
+    soup = BeautifulSoup(
+        html,
+        "html.parser",
+    )
     for tag in soup.find_all(["head", "script", "style", "template", "noscript"]):
         tag.decompose()
-    for node in soup.find_all(string=lambda text: isinstance(text, (Comment, Doctype))):
+    for node in soup.find_all(
+        string=lambda text: isinstance(text, (Comment, Doctype)),
+    ):
         node.extract()
     return list(_iter_md_blocks(soup.body or soup))

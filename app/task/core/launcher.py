@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import logging
 import multiprocessing
-import os
 import signal
 import time
 from typing import TYPE_CHECKING
@@ -12,35 +11,27 @@ if TYPE_CHECKING:
     from app.task.core.worker import TaskWorker
 
 
-from app.task import ROOT
-
-
 def parse_args(
         argv: list[str] | None = None,
 ) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="启动独立 Redis 任务进程")
+    parser = argparse.ArgumentParser(description="启动文件同步任务进程")
     parser.add_argument("-c", "--config", required=True, help="主服务使用的 YAML 配置文件")
-    parser.add_argument("--type", dest="task_type", choices=["all", "file.sync", "report.generate"], default="all", help="默认同时启动文件同步和报告生成")
+    parser.add_argument("--type", dest="task_type", choices=["all", "file.sync"], default="file.sync", help="仅支持文件同步，all 等同于 file.sync")
     parser.add_argument("--concurrency", type=int, default=1, help="同类任务跨进程的全局并发上限，默认 1")
     parser.add_argument("--sync-concurrency", type=int, help="文件同步并发上限，覆盖 --concurrency")
-    parser.add_argument("--report-concurrency", type=int, help="报告生成并发上限，覆盖 --concurrency")
     parser.add_argument("--startup-timeout", type=float, default=120, help="子进程初始化超时秒数，默认 120")
     parser.add_argument("--queue", default="", help="Redis 队列前缀，默认 redis.name，自动追加任务类型")
     parser.add_argument("--poll-timeout", type=int, default=5, help="阻塞取任务超时秒数，默认 5")
     parser.add_argument("--retry-delay", type=float, default=3, help="队列连接失败后的重试间隔秒数")
     parser.add_argument("--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"], default="INFO")
     args = parser.parse_args(argv)
-    values = (args.concurrency, args.sync_concurrency, args.report_concurrency, args.poll_timeout, args.retry_delay, args.startup_timeout)
+    values = (args.concurrency, args.sync_concurrency, args.poll_timeout, args.retry_delay, args.startup_timeout)
     if any(value is not None and value <= 0 for value in values):
         parser.error("并发上限、轮询超时、重试间隔和初始化超时必须大于 0")
     return args
 
 
 def create_worker(args: argparse.Namespace) -> TaskWorker:
-    pandoc = ROOT / "script" / "pandoc"
-    pandoc = pandoc / ("windows/pandoc.exe" if os.name == "nt" else "linux/pandoc")
-    os.environ.setdefault("PYPANDOC_PANDOC", str(pandoc))
-
     from app.task.core.runtime import create_state
     from app.task.core.worker import TaskWorker
 
@@ -79,16 +70,16 @@ def run_worker(args: argparse.Namespace, stop_event, ready_event) -> None:
 
 
 def worker_arguments(args: argparse.Namespace) -> list[argparse.Namespace]:
-    types = ("file.sync", "report.generate") if args.task_type == "all" else (args.task_type,)
-    workers = []
-    for task_type in types:
-        override = args.sync_concurrency if task_type == "file.sync" else args.report_concurrency
-        limit = override if override is not None else args.concurrency
-        for _ in range(limit):
-            workers.append(argparse.Namespace(**{
-                **vars(args), "task_type": task_type, "concurrency": limit,
-            }))
-    return workers
+    limit = args.sync_concurrency or args.concurrency
+    options = {
+        **vars(args),
+        "task_type": "file.sync",
+        "concurrency": limit,
+    }
+    return [
+        argparse.Namespace(**options)
+        for _ in range(limit)
+    ]
 
 
 def supervise(args: argparse.Namespace, target=run_worker) -> int:

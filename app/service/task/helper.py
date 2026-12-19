@@ -182,19 +182,3 @@ class SyncFileTask(Task):
             task_id=task_id,
             authorization=authorization,
         )
-
-
-class GenerateReportTask(Task):
-
-    TASK_TYPE = "report.generate"
-
-    def run(
-            self,
-            task_id: str | int,
-            authorization: str = "",
-    ) -> dict | None:
-        from app.task.handler import ReportTask
-        return ReportTask(state=self.state).run(
-            task_id=task_id,
-            authorization=authorization,
-        )

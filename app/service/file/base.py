@@ -14,8 +14,10 @@ class QueryFileFromDao:
     def __init__(
             self,
             state: State,
+            name_only: bool = False,
     ):
         self.state = state
+        self.name_only = name_only
 
     def __call__(
             self,
@@ -30,16 +32,20 @@ class QueryFileFromDao:
         stmt = self.state.dao.select(
             t_file.c.id.label("file_id"),
             t_file.c.name.label("file_name"),
-            t_file.c.ext.label("file_ext"),
-            t_file.c.type.label("file_type"),
-            t_file.c.md5.label("file_md5"),
-            t_file.c.url.label("file_url"),
-            t_file.c.extra.label("file_extra"),
-            t_file.c.wiki.label("file_wiki"),
-            t_file.c.remark.label("file_remark"),
-            t_file.c.created_by.label("user_id"),
-            t_file.c.created_at.label("datetime"),
         )
+        if not self.name_only:
+            stmt = stmt.add_columns(
+                t_file.c.ext.label("file_ext"),
+                t_file.c.type.label("file_type"),
+                t_file.c.md5.label("file_md5"),
+                t_file.c.url.label("file_url"),
+                t_file.c.extra.label("file_extra"),
+                t_file.c.meta.label("file_meta"),
+                t_file.c.wiki.label("file_wiki"),
+                t_file.c.remark.label("file_remark"),
+                t_file.c.created_by.label("user_id"),
+                t_file.c.created_at.label("datetime"),
+            )
         conditions = []
         if file_id:
             v_ = shared.util.list_(file_id)
@@ -194,6 +200,8 @@ class UpdateFileToDao:
             self,
             data: dict | list[dict],
             tx: sa.Connection | None = None,
+            *,
+            expected_md5: str | None = None,
     ) -> None:
         items = shared.util.list_(data)
         if not items:
@@ -223,6 +231,8 @@ class UpdateFileToDao:
                 raise ValueError("文件更新字段不能为空")
             prepared.append((file_id, values))
         stmt = self.state.dao.update(t_file)
+        if expected_md5 is not None:
+            stmt = stmt.where(t_file.c.md5 == expected_md5)
         with self.state.dao.begin(tx=tx) as tx_:
             for file_id, values in prepared:
                 tx_.execute(

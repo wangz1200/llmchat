@@ -1,22 +1,8 @@
-"""应用服务启动入口。"""
-
 import argparse
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 import multiprocessing
-
-# 配置 pandoc 环境变量（必须在导入 pypandoc 之前设置）
-if os.name == "nt":
-    os.environ.setdefault(
-        "PYPANDOC_PANDOC",
-        str(Path(__file__).resolve().parent / "script/pandoc/windows/pandoc.exe")
-    )
-else:
-    os.environ.setdefault(
-        "PYPANDOC_PANDOC",
-        str(Path(__file__).resolve().parent / "script/pandoc/linux/pandoc")
-    )
 
 import uvicorn
 from fastapi import FastAPI
@@ -26,19 +12,14 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import service, shared
 from app.state import Config, state
 from app.store import init as init_vector
-
-from app.api import auth as auth_api
+from app.service.chat import chat as chat_service
+from app.service.file import file as file_service
+from app.service.task import task as task_service
 from app.api import chat as chat_api
 from app.api import file as file_api
 from app.api import model as model_api
 from app.api import task as task_api
-from app.api import user as user_api
-
-from app.service.auth import auth as auth_service
-from app.service.chat import chat as chat_service
-from app.service.file import file as file_service
-from app.service.task import task as task_service
-from app.service.user import user as user_service
+from app.api import vecotor as vector_api
 
 
 def positive_int(value: str) -> int:
@@ -62,8 +43,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "-c",
         "--config",
-        default=os.getenv("CONFIG_PATH", "./config/config.yaml"),
-        help="配置文件路径，默认读取 CONFIG_PATH 或 ./config/config.yaml",
+        default=os.getenv("CONFIG_PATH", "./config/config.oversea.yaml"),
+        help="配置文件路径，默认读取 CONFIG_PATH 或 ./config/config.oversea.yaml",
     )
     parser.add_argument(
         "-w",
@@ -126,8 +107,6 @@ async def lifespan(app: FastAPI):
     app.state.state = state
     print("[startup] init services ...", flush=True)
     services = [
-        auth_service,
-        user_service,
         chat_service,
         file_service,
         task_service,
@@ -135,12 +114,11 @@ async def lifespan(app: FastAPI):
     for s in services:
         s.init(state)
     print("[startup] init routes ...", flush=True)
-    auth_api.init(app)
-    user_api.init(app)
     chat_api.init(app)
     file_api.init(app)
     model_api.init(app)
     task_api.init(app)
+    vector_api.init(app)
     print("[startup] done", flush=True)
     yield
 
@@ -201,3 +179,12 @@ if __name__ == "__main__":
         workers=args.workers,
         debug=args.debug,
     )
+
+
+"""
+在项目根目录使用 GX 开发配置启动服务
+    python run_app.py -c config/config.yaml --workers 1
+
+调试时开启热重载和 DEBUG 日志
+    python run_app.py -c config/config.yaml --workers 1 -d
+"""

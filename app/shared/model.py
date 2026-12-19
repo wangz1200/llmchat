@@ -3,7 +3,6 @@ from __future__ import annotations
 from ipaddress import ip_address
 from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
-
 import httpx
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -30,16 +29,16 @@ class _ChatDeepSeek(ChatDeepSeek):
             **kwargs: Any,
     ) -> dict:
         payload = super()._get_request_payload(
-            input_, 
-            stop=stop, 
-            **kwargs
+            input_,
+            stop=stop,
+            **kwargs,
         )
         if payload.get("tools"):
             # DeepSeek 工具调用续轮需要带回助手消息的思考内容。
             messages = self._convert_input(input_).to_messages()
             for message, item in zip(messages, payload["messages"], strict=True):
                 if (
-                    item["role"] == "assistant" and 
+                    item["role"] == "assistant" and
                     "reasoning_content" in message.additional_kwargs
                 ):
                     item["reasoning_content"] = message.additional_kwargs["reasoning_content"]
@@ -50,9 +49,9 @@ class Model:
 
     def __init__(
             self,
-            *args,
-            **kwargs,
-    ):
+            *args: Any,
+            **kwargs: Any,
+    ) -> None:
         super().__init__()
         self.client = None
 
@@ -67,7 +66,7 @@ class Embedder(Model):
             normalized: bool = True,
             timeout: float = 120,
             verify: bool = True,
-    ):
+    ) -> None:
         super().__init__()
         self.url = url
         self.key = key
@@ -79,7 +78,7 @@ class Embedder(Model):
     def _parse_response(
             self,
             data: dict,
-        ) -> dict:
+    ) -> dict:
         if not isinstance(data, dict):
             raise ValueError("Embedding 响应格式错误")
         if "code" in data:
@@ -95,14 +94,16 @@ class Embedder(Model):
                 }
             data = payload
         if (
-            not isinstance(data, dict) or 
+            not isinstance(data, dict) or
             not isinstance(data.get("data"), list)
         ):
             raise ValueError("Embedding 响应 data 格式错误")
         return data
 
     def _post(self, url: str, payload: dict) -> dict:
-        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        headers = (
+            {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        )
         response = httpx.post(
             url,
             headers=headers,
@@ -120,17 +121,26 @@ class Embedder(Model):
             normalized: bool | None = None,
             model: str | None = None,
     ) -> dict:
-        return self._parse_response(self._post(self.url, {
-            "input": text,
-            "model": self.model if model is None else model,
-            "normalized": self.normalized if normalized is None else normalized,
-        }))
+        return self._parse_response(
+            self._post(
+                self.url,
+                {
+                    "input": text,
+                    "model": (
+                        self.model if model is None else model
+                    ),
+                    "normalized": (
+                        self.normalized if normalized is None else normalized
+                    ),
+                },
+            ),
+        )
 
     def compute_score(
             self,
             field: str,
             list_: str | list[str],
-    ):
+    ) -> Any:
         result = self._post(
             url=urljoin(self.url.rstrip("/") + "/", "score"),
             payload={
@@ -152,7 +162,7 @@ class Reranker(Model):
             model: str = "",
             timeout: float = 120,
             verify: bool = True,
-    ):
+    ) -> None:
         super().__init__()
         self.url = url
         self.key = key
@@ -166,16 +176,21 @@ class Reranker(Model):
             text: str | list[str],
             top_n: int = 5,
     ) -> list[dict]:
-        documents = [text] if isinstance(text, str) else list(text or [])
+        documents = (
+            [text] if isinstance(text, str) else list(text or [])
+        )
         if not documents:
             raise ValueError("重排序文本不能为空")
         documents = [
-            str(item or "") for item in documents
+            str(item or "")
+            for item in documents
         ]
         top_n = int(top_n or len(documents))
         if top_n < 0:
             raise ValueError("top_n 不能为负数")
-        headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        headers = (
+            {"Authorization": f"Bearer {self.key}"} if self.key else {}
+        )
         response = httpx.post(
             self.url,
             headers=headers,
@@ -192,29 +207,40 @@ class Reranker(Model):
         response.raise_for_status()
         result = response.json()
         if (
-            not isinstance(result, dict) or 
+            not isinstance(result, dict) or
             not isinstance(result.get("results"), list)
         ):
             error = (
-                result.get("error") 
-                if isinstance(result, dict) 
-                else None
+                result.get("error") if isinstance(result, dict) else None
             )
             message = (
-                error.get("message") 
-                if isinstance(error, dict) 
-                else error
+                error.get("message") if isinstance(error, dict) else error
             )
             raise ValueError(message or "重排序响应格式错误")
         return [
             {
-                "index": int(item["index"]), 
-                "score": float(item["relevance_score"])
-            } for item in result["results"]
+                "index": int(item["index"]),
+                "score": float(item["relevance_score"]),
+            }
+            for item in result["results"]
         ]
 
 
 class LLM(Model):
+
+    MAX_TOKENS = 16 * 1024
+    DEFAULT_REASONING_EFFORT = "high"
+    REASONING_EFFORTS = (
+        "low", "medium", "high", "xhigh", "max"
+    )
+
+    QWEN_35_THINKING_BUDGETS = {
+        "low": 1024,
+        "medium": 2048,
+        "high": 4096,
+        "xhigh": 8192,
+        "max": 16384,
+    }
 
     QWEN_THINKING_SAMPLING = {
         "temperature": 1.0,
@@ -262,7 +288,9 @@ class LLM(Model):
             frequency_penalty: float | None = None,
             repetition_penalty: float | None = None,
             verify: bool = True,
-    ):
+            use_responses_api: bool | None = None,
+            reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+    ) -> None:
         super().__init__()
         self.provider = provider
         self.model = model
@@ -271,6 +299,7 @@ class LLM(Model):
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.thinking = thinking
+        self.reasoning_effort = reasoning_effort
         self.top_p = top_p
         self.top_k = top_k
         self.min_p = min_p
@@ -278,148 +307,181 @@ class LLM(Model):
         self.frequency_penalty = frequency_penalty
         self.repetition_penalty = repetition_penalty
         self.verify = verify
+        self.use_responses_api = use_responses_api
 
-    def _ssl_options(self) -> dict:
-        host = urlsplit(self.url).hostname or ""
+    def _ssl_options(
+            self,
+            **kwargs: Any,
+    ) -> dict:
+        host = urlsplit(kwargs.get("base_url", self.url)).hostname or ""
         try:
             address = ip_address(host)
             internal = address.is_private or address.is_loopback
         except ValueError:
             internal = host == "localhost"
-        if self.verify and not internal:
+        if (
+            self.verify and
+            not internal
+        ):
             return {}
         return {
-            "http_client": httpx.Client(verify=self.verify, trust_env=not internal),
-            "http_async_client": httpx.AsyncClient(verify=self.verify, trust_env=not internal),
+            "http_client": (
+                kwargs["http_client"] if "http_client" in kwargs else httpx.Client(
+                    verify=self.verify,
+                    trust_env=not internal,
+                )
+            ),
+            "http_async_client": (
+                kwargs["http_async_client"] if "http_async_client" in kwargs else httpx.AsyncClient(
+                    verify=self.verify,
+                    trust_env=not internal,
+                )
+            ),
         }
 
-    def copy(
+    def _get_reasoning_effort(
             self,
             **kwargs: Any,
-    ) -> LLM:
-        options = {
-            "provider": self.provider,
-            "model": self.model,
-            "url": self.url,
-            "key": self.key,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
-            "thinking": self.thinking,
-            "top_p": self.top_p,
-            "top_k": self.top_k,
-            "min_p": self.min_p,
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
-            "repetition_penalty": self.repetition_penalty,
-            "verify": self.verify,
-        }
-        options.update(kwargs)
-        return type(self)(**options)
+    ) -> str:
+        effort = kwargs.get("reasoning_effort", self.reasoning_effort)
+        if effort not in self.REASONING_EFFORTS:
+            raise ValueError(f"不支持的 reasoning_effort: {effort!r}")
+        return effort
 
     def to_qwen(
-        self,
+            self,
+            **kwargs: Any,
     ) -> ChatQwen:
-        defaults = (
-            self.QWEN_THINKING_SAMPLING if self.thinking else self.QWEN_NON_THINKING_SAMPLING
-        )
-        params = {
-            "base_url": self.url,
-            "api_key": self.key,
-            "model": self.model,
-            "temperature": (
-                defaults["temperature"] if self.temperature is None else self.temperature
-            ),
-            "max_tokens": self.max_tokens,
-            "timeout": None,
-            "enable_thinking": self.thinking,
-            "top_p": (
-                defaults["top_p"] if self.top_p is None else self.top_p
-            ),
-            "presence_penalty": (
-                defaults["presence_penalty"] if self.presence_penalty is None else self.presence_penalty
-            ),
-            "frequency_penalty": (
-                defaults["frequency_penalty"] if self.frequency_penalty is None else self.frequency_penalty
-            ),
-        }
-        chat_template_kwargs = {
-            "enable_thinking": self.thinking,
-        }
-        if self.thinking:
+        base_url = kwargs.get("base_url", self.url)
+        model = kwargs.get("model", self.model)
+        thinking = kwargs.get("thinking", self.thinking)
+        sampling = (
+            self.QWEN_THINKING_SAMPLING if thinking else self.QWEN_NON_THINKING_SAMPLING
+        ).copy()
+        for name, default in sampling.items():
+            value = getattr(self, name)
+            sampling[name] = kwargs.get(name, default if value is None else value)
+        chat_template_kwargs = {"enable_thinking": thinking}
+        if thinking:
             chat_template_kwargs["preserve_thinking"] = True
         extra_body = {
-            "enable_thinking": self.thinking,
+            "enable_thinking": thinking,
             "chat_template_kwargs": chat_template_kwargs,
+            "top_k": sampling.pop("top_k"),
+            "min_p": sampling.pop("min_p"),
+            "repetition_penalty": sampling.pop("repetition_penalty"),
         }
-        for name, value in {
-            "top_k": self.top_k,
-            "min_p": self.min_p,
-            "repetition_penalty": self.repetition_penalty,
-        }.items():
-            if value is not None:
-                extra_body[name] = value
-            else:
-                extra_body.setdefault(name, defaults[name])
-        params["extra_body"] = extra_body
-        return ChatQwen(**params, **self._ssl_options())
+        if thinking:
+            effort = self._get_reasoning_effort(**kwargs)
+            host = urlsplit(base_url).hostname or ""
+            dashscope = host.endswith((".aliyuncs.com", ".alibabacloud.com"))
+            if model.startswith(("qwen3.8-", "qwen38-")):
+                if effort in ("high", "max"):
+                    effort = "xhigh"
+                if dashscope:
+                    extra_body["reasoning_effort"] = effort
+                else:
+                    chat_template_kwargs["reasoning_effort"] = effort
+            elif (
+                dashscope and
+                model.startswith("qwen3.5-")
+            ):
+                extra_body["thinking_budget"] = self.QWEN_35_THINKING_BUDGETS[effort]
+        max_tokens = kwargs.get("max_tokens", self.max_tokens)
+        params = {
+            "base_url": base_url,
+            "api_key": kwargs.get("api_key", self.key),
+            "model": model,
+            "max_tokens": (
+                self.MAX_TOKENS if not max_tokens else max_tokens
+            ),
+            "timeout": kwargs.get("timeout"),
+            "enable_thinking": thinking,
+            **sampling,
+            "extra_body": extra_body,
+            **self._ssl_options(**kwargs),
+        }
+        return ChatQwen(**params)
 
     def to_deepseek(
-        self,
+            self,
+            **kwargs: Any,
     ) -> ChatDeepSeek:
-        defaults = (
-            self.DEEPSEEK_THINKING_SAMPLING if self.thinking else self.DEEPSEEK_NON_THINKING_SAMPLING
-        )
+        thinking = kwargs.get("thinking", self.thinking)
+        sampling = (
+            self.DEEPSEEK_THINKING_SAMPLING if thinking else self.DEEPSEEK_NON_THINKING_SAMPLING
+        ).copy()
+        for name, default in sampling.items():
+            value = getattr(self, name)
+            sampling[name] = kwargs.get(name, default if value is None else value)
+        max_tokens = kwargs.get("max_tokens", self.max_tokens)
         params = {
-            "base_url": self.url,
-            "api_key": self.key,
-            "model": self.model,
-            "temperature": (
-                defaults["temperature"] if self.temperature is None else self.temperature
+            "base_url": kwargs.get("base_url", self.url),
+            "api_key": kwargs.get("api_key", self.key),
+            "model": kwargs.get("model", self.model),
+            "max_tokens": (
+                self.MAX_TOKENS if not max_tokens else max_tokens
             ),
-            "max_tokens": self.max_tokens,
-            "timeout": None,
-            "top_p": (
-                defaults["top_p"] if self.top_p is None else self.top_p
-            ),
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
-        }
-        extra_body = {
-            "thinking": {
-                "type": (
-                    "enabled" if self.thinking else "disabled"
-                ),
+            "timeout": kwargs.get("timeout"),
+            **sampling,
+            "presence_penalty": kwargs.get("presence_penalty", self.presence_penalty),
+            "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
+            "extra_body": {
+                "thinking": {
+                    "type": (
+                        "enabled" if thinking else "disabled"
+                    ),
+                },
             },
+            **self._ssl_options(**kwargs),
         }
-        params["extra_body"] = extra_body
-        return _ChatDeepSeek(**params, **self._ssl_options())
+        if thinking:
+            effort = self._get_reasoning_effort(**kwargs)
+            params["reasoning_effort"] = (
+                "high" if effort in ("medium", "xhigh") else effort
+            )
+        return _ChatDeepSeek(**params)
 
     def to_openai(
-        self,
+            self,
+            **kwargs: Any,
     ) -> ChatOpenAI:
+        max_tokens = kwargs.get("max_tokens", self.max_tokens)
+        use_responses_api = kwargs.get("use_responses_api", self.use_responses_api)
         params = {
-            "base_url": self.url,
-            "api_key": self.key,
-            "model": self.model,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
-            "timeout": None,
-            "top_p": self.top_p,
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
+            "base_url": kwargs.get("base_url", self.url),
+            "api_key": kwargs.get("api_key", self.key),
+            "model": kwargs.get("model", self.model),
+            "max_tokens": (
+                self.MAX_TOKENS if not max_tokens else max_tokens
+            ),
+            "timeout": kwargs.get("timeout"),
+            "use_responses_api": use_responses_api,
+            "store": (
+                False if use_responses_api else None
+            ),
+            **self._ssl_options(**kwargs),
         }
-        return ChatOpenAI(**params, **self._ssl_options())
+        if use_responses_api:
+            params["reasoning"] = {"effort": self._get_reasoning_effort(**kwargs)}
+        else:
+            params["temperature"] = kwargs.get("temperature", self.temperature)
+            params["top_p"] = kwargs.get("top_p", self.top_p)
+            params["presence_penalty"] = kwargs.get("presence_penalty", self.presence_penalty)
+            params["frequency_penalty"] = kwargs.get("frequency_penalty", self.frequency_penalty)
+        return ChatOpenAI(**params)
 
     def to_langchain(
-        self,
+            self,
+            **kwargs: Any,
     ) -> BaseChatModel:
         match self.provider:
             case "qwen":
-                return self.to_qwen()
+                return self.to_qwen(**kwargs)
             case "deepseek":
-                return self.to_deepseek()
+                return self.to_deepseek(**kwargs)
             case "openai":
-                return self.to_openai()
+                return self.to_openai(**kwargs)
             case _:
                 raise ValueError(f"不支持的模型提供方: {self.provider}")
 

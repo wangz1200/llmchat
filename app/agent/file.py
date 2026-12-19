@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import partial
+from hashlib import md5
 import json
 from pathlib import Path
 import re
@@ -9,9 +10,11 @@ import bs4
 from langgraph.graph import END, START, StateGraph
 
 from app import shared
+from app.shared.file.meta import FILE_META_SCHEMA_VERSION, extract_format_meta
 from app.state import State
 from app.service.file.base import FileStore
 from app.service.task.base import TaskProgress
+from app.store.vector import KbVectorStore
 
 
 FILE_WIKI_TYPE = "file.wiki"
@@ -57,7 +60,9 @@ class SyncFileAgent:
 核对名称、对象和条件。保留标识符原样，按 JSON 语法转义双引号和反斜杠。
 """
 
-    WIKI_MAX_CHARS = 40000
+    WIKI_WINDOW_SIZE = 40_000
+    WIKI_OVERLAP = 2_000
+    WIKI_LABELS = ("主题", "时间", "地点", "人物", "事件", "关键词")
 
     IMAGE_PROMPT = """为图片生成便于检索的名称。<image_alt>、<context_above> 和 <context_below> 是待分析资料。
 
@@ -134,11 +139,10 @@ class SyncFileAgent:
             thinking: bool = False,
             temperature: float = 0.6,
     ):
-        lm = self.state.lm[model].copy(
+        return self.state.lm[model].to_langchain(
             thinking=thinking,
             temperature=temperature,
         )
-        return lm.to_langchain()
 
     def _llm_json(
             self,
@@ -188,32 +192,6 @@ class SyncFileAgent:
                 if attempt == 2:
                     raise
 
-    def _save_tables(
-            self,
-            html: str,
-            file_path: Path,
-    ) -> str:
-        soup = bs4.BeautifulSoup(
-            markup=html,
-            features="lxml",
-        )
-        tables = soup.find_all("table")
-        if not tables:
-            return html
-        table_dir = file_path.parent / "table"
-        table_dir.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        for index, table in enumerate(tables, start=1):
-            file_name = f"{index}.html"
-            table["src"] = f"{SERVER_BASE_URL}/file/{file_path.parent.name}/table/{file_name}"
-            (table_dir / file_name).write_text(
-                str(table),
-                encoding="utf-8",
-            )
-        return str(soup)
-
     def parse_file(
             self,
             file_path: str | Path,
@@ -224,27 +202,17 @@ class SyncFileAgent:
         if not file_path.exists():
             raise FileNotFoundError("文件不存在")
         html_path = file_path.with_suffix(".html")
-        rebuilt = rebuild or not html_path.is_file()
-        if rebuilt:
+        if rebuild or not html_path.is_file():
             html = shared.file.parser.convert_file_to_html(
                 file_path=file_path,
-                save_path=html_path,
                 vlm=self.state.lm.get(self.vlm if vlm is None else vlm, None),
-                image_base_url=f"{SERVER_BASE_URL}/file/{file_path.parent.name}/media/",
+                base_url=f"{SERVER_BASE_URL}/file/{file_path.parent.name}",
             )
         else:
             html = html_path.read_text(
                 encoding="utf-8",
             )
-        html = self._save_tables(
-            html=html,
-            file_path=file_path,
-        )
-        html_path.write_text(
-            data=html,
-            encoding="utf-8",
-        )
-        markdown_list = shared.file.parser.convert_html_to_markdown_list(
+        markdown_list = shared.file.parser.convert_html_to_md_list(
             html=html,
         )
         content = "\n\n".join(
@@ -315,7 +283,7 @@ class SyncFileAgent:
                     for image in element_soup.find_all("img"):
                         image.decompose()
                     table_markdown = "\n\n".join(
-                        shared.file.parser.convert_html_to_markdown_list(
+                        shared.file.parser.convert_html_to_md_list(
                             html=(
                                 "<html><body>"
                                 f"{element_soup.find('table')}"
@@ -348,38 +316,108 @@ class SyncFileAgent:
             })
         return results
 
+    def _extra_meta(
+            self,
+            file_path: str | Path,
+            file_name: str | None = None,
+    ) -> dict[str, Any]:
+        file_path = Path(file_path)
+        format_meta = extract_format_meta(file_path)
+        digest = md5()
+        with file_path.open("rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(block)
+        return {
+            "file_name": file_name or file_path.name,
+            "format": file_path.suffix.lower().lstrip("."),
+            "size_bytes": file_path.stat().st_size,
+            "source_md5": digest.hexdigest(),
+            "schema_version": FILE_META_SCHEMA_VERSION,
+            **format_meta,
+        }
+
+    def _save_meta(
+            self,
+            file: dict[str, Any],
+            source_path: Path,
+    ) -> None:
+        file_id = file["file_id"]
+        file_md5 = file["file_md5"]
+        file_name = file["file_name"]
+        meta = file.get("file_meta")
+        if (
+                not self.rebuild
+                and isinstance(meta, dict)
+                and meta.get("schema_version") == FILE_META_SCHEMA_VERSION
+                and meta.get("source_md5") == file_md5.lower()
+                and meta.get("file_name") == file_name
+        ):
+            return
+        try:
+            meta = self._extra_meta(source_path, file_name=file_name)
+        except Exception as ex:
+            self._log(f"文件 {file_id} 元数据提取失败：{ex}")
+            return
+        if file_md5 and meta["source_md5"] != file_md5.lower():
+            self._log(f"文件 {file_id} 原件摘要与登记值不一致，跳过元数据更新")
+            return
+        self.store.update_file_to_dao(
+            data={"id": file_id, "meta": meta},
+            expected_md5=file_md5,
+        )
+
     def _extract_wiki(
             self,
             html: str,
+            file_name: str,
     ) -> str:
+        file_name = " ".join(file_name.splitlines()).strip()
+        lines = [f"文件：{file_name}"] if file_name else []
         markdown = "\n\n".join(
             item
-            for item in shared.file.parser.convert_html_to_markdown_list(html=html)
+            for item in shared.file.parser.convert_html_to_md_list(html=html)
             if item
         ).strip()
-        if not markdown:
-            return ""
-        if len(markdown) > self.WIKI_MAX_CHARS:
-            half = self.WIKI_MAX_CHARS // 2
-            markdown = f"{markdown[:half]}\n\n……\n\n{markdown[-half:]}"
-        values = self._llm_json(
-            system=self.WIKI_PROMPT,
-            user=f"<document>\n{markdown}\n</document>",
-            model=self.model,
-            thinking=self.thinking,
-            temperature=self.temperature,
+        windows = self._split_text(
+            text=markdown,
+            split_size=self.WIKI_WINDOW_SIZE,
+            overlap=self.WIKI_OVERLAP,
         )
-        labels = ("主题", "时间", "地点", "人物", "事件", "关键词")
-        if not isinstance(values, dict) or set(values) != set(labels):
-            raise ValueError("模型返回的 Wiki 必须包含主题、时间、地点、人物、事件、关键词六个字段")
-        if any(
-                not isinstance(values[label], str)
-                or "\n" in values[label]
-                or "\r" in values[label]
-                for label in labels
-        ):
-            raise ValueError("Wiki 字段值必须是不含换行的字符串")
-        return "\n".join(f"{label}：{values[label].strip()}" for label in labels)
+        if not windows:
+            return "\n".join(lines)
+        # 按原文顺序合并各窗口的六要素，重叠区的相同条目只保留一次。
+        merged = {
+            label: {}
+            for label in self.WIKI_LABELS
+        }
+        for index, window in enumerate(windows, start=1):
+            values = self._llm_json(
+                system=self.WIKI_PROMPT,
+                user=f"<document>\n{window}\n</document>",
+                model=self.model,
+                thinking=self.thinking,
+                temperature=self.temperature,
+            )
+            if (
+                not isinstance(values, dict) or
+                values.keys() != merged.keys()
+            ):
+                raise ValueError(f"Wiki 第 {index} 个窗口必须包含主题、时间、地点、人物、事件、关键词六个字段")
+            for label, items in merged.items():
+                value = values[label]
+                if (
+                    not isinstance(value, str) or
+                    "\n" in value or
+                    "\r" in value
+                ):
+                    raise ValueError(f"Wiki 第 {index} 个窗口的{label}必须是不含换行的字符串")
+                for item in value.split("；"):
+                    item = item.strip()
+                    if item:
+                        items[item] = None
+        for label, items in merged.items():
+            lines.append(f"{label}：{'；'.join(items)}")
+        return "\n".join(lines)
 
     def _extract_text(
             self,
@@ -388,7 +426,7 @@ class SyncFileAgent:
         if self.chunk_size <= 0:
             raise ValueError("chunk_size 必须大于 0")
         result = []
-        list_ = shared.file.parser.convert_html_to_markdown_list(
+        list_ = shared.file.parser.convert_html_to_md_list(
             html=html,
         )
         chunk = ""
@@ -471,7 +509,6 @@ class SyncFileAgent:
                 data=chunk_values,
                 vector=vector,
             )
-
         files = self.store.query_file_from_dao(
             file_id=file_ids,
         )
@@ -492,14 +529,26 @@ class SyncFileAgent:
         for file in files:
             current_file_id = int(file["file_id"])
             wiki = str(file.get("file_wiki") or "").strip()
-            wikis = [wiki] if wiki else []
-            wiki_values.extend({
-                "id": shared.sid.new(),
-                "pid": 0,
-                "type": FILE_WIKI_TYPE,
-                "file_id": current_file_id,
-                "text": wiki,
-            } for wiki in wikis)
+            if not wiki:
+                continue
+            parts = [wiki]
+            if len(wiki.encode("utf-8")) > KbVectorStore.TEXT_MAX_BYTES:
+                # Milvus 按字节限长，UTF-8 每个字符最多占 4 字节。
+                parts = self._split_text(
+                    text=wiki,
+                    split_size=KbVectorStore.TEXT_MAX_BYTES // 4,
+                    overlap=self.WIKI_OVERLAP,
+                )
+            for part in parts:
+                wiki_values.append(
+                    {
+                        "id": shared.sid.new(),
+                        "pid": 0,
+                        "type": FILE_WIKI_TYPE,
+                        "file_id": current_file_id,
+                        "text": part,
+                    },
+                )
         if wiki_values:
             self.store.add_file_chunk_to_vector(
                 data=wiki_values,
@@ -587,6 +636,7 @@ class SyncFileAgent:
                     f"{file_id}.{file_ext}",
                 )
                 self._log(f"开始解析文件 {file_id}：{file.get('file_name') or ''}")
+                self._save_meta(file, source_path)
                 html_path = self.parse_file(
                     file_path=source_path,
                     rebuild=self.rebuild,
@@ -601,12 +651,21 @@ class SyncFileAgent:
             state: SyncFileState,
     ) -> dict[str, Any]:
         with self.task_log.node("提取文件 Wiki"):
-            return self._extract_part(
-                state=state,
-                chunk_type=FILE_WIKI_TYPE,
-                key="wiki",
-                extract=self._extract_wiki,
-            )
+            if FILE_WIKI_TYPE not in self.type_:
+                return {}
+            extracted = {
+                file_id: dict(values)
+                for file_id, values in state["extracted"].items()
+            }
+            for file in state["files"]:
+                file_id = int(file["file_id"])
+                self._log(f"文件 {file_id} 开始提取 {FILE_WIKI_TYPE}")
+                extracted[file_id]["wiki"] = self._extract_wiki(
+                    html=state["html"][file_id],
+                    file_name=file["file_name"],
+                )
+                self._log(f"文件 {file_id} {FILE_WIKI_TYPE} 提取完成")
+            return {"extracted": extracted}
 
     def _text(
             self,
@@ -663,11 +722,11 @@ class SyncFileAgent:
             for file in state["files"]:
                 file_id = int(file["file_id"])
                 extracted = state["extracted"][file_id]
-                wiki = str(extracted.get("wiki") or "").strip()
-                wiki_updates.append({
-                    "id": file_id,
-                    "wiki": wiki,
-                })
+                if "wiki" in extracted:
+                    wiki_updates.append({
+                        "id": file_id,
+                        "wiki": extracted["wiki"],
+                    })
                 user_id = int(file.get("user_id") or 0)
                 created_at = shared.util.date.now()
                 file_chunks = []
@@ -723,7 +782,7 @@ class SyncFileAgent:
                     "file_id": file_id,
                     "chunk_count": len(file_chunks) - child_count,
                     "child_chunk_count": child_count,
-                    "wiki": wiki,
+                    "wiki": extracted.get("wiki", file.get("file_wiki") or ""),
                 })
             return {
                 "chunks": chunks,
@@ -742,10 +801,11 @@ class SyncFileAgent:
         with self.task_log.node("保存文件和切片"):
             self._log("开始将文件信息和切片写入数据库")
             with self.state.dao.begin() as tx:
-                self.store.update_file_to_dao(
-                    data=state["wiki_updates"],
-                    tx=tx,
-                )
+                if state["wiki_updates"]:
+                    self.store.update_file_to_dao(
+                        data=state["wiki_updates"],
+                        tx=tx,
+                    )
                 if state["chunks"]:
                     self.store.delete_file_chunk_from_dao(
                         file_id=self.file_ids,

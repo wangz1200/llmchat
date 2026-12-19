@@ -154,7 +154,7 @@ export async function* streamChat({
   useKb = true,
   useDb = false,
   deepThinking = false,
-  score = 0.55,
+  score = 0.7,
   sessionId = 0,
   signal,
 } = {}) {

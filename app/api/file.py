@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import shutil
-import threading
 import mimetypes
 from pathlib import Path
 from typing import Any, Literal
@@ -14,11 +13,11 @@ from pydantic import AliasChoices, BaseModel, Field
 from starlette.responses import FileResponse
 
 from app import shared
+from app.agent import file as file_agent
 from app.api.base import Result
 from app.service.file import (
     file as file_service,
 )
-from app.agent.file import SyncFileAgent
 
 
 class ParseFileItem(BaseModel):
@@ -284,7 +283,7 @@ async def sync_file_req(
         ]
         if not file_ids:
             raise ValueError("文件不能为空")
-        agent = SyncFileAgent(
+        agent = file_agent.SyncFileAgent(
             state=file_service.state,
             file_id=file_ids,
             rebuild=req.rebuild,
@@ -363,7 +362,7 @@ async def parse_file_req(
                     file_path=file_path,
                     content=response.content,
                 )
-                html_path = SyncFileAgent(
+                html_path = file_agent.SyncFileAgent(
                     state=file_service.state,
                     vlm=item["vlm"],
                 ).parse_file(
