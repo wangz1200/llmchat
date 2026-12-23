@@ -17,3 +17,4 @@ tmp/
 /web/.vite/
 /web/.env.local
 /web/.env.*.local
+/config/config.yaml
