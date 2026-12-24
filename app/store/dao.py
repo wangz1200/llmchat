@@ -232,8 +232,6 @@ class FileChunkTable(TableSchema):
             sa.Column("file_id", sa.BIGINT, nullable=False, default=0, comment="文件ID"),
             sa.Column("keyword", sa.TEXT, nullable=False, default="", comment="关键字，图像名称"),
             sa.Column("text", sa.TEXT, nullable=False, default="", comment="片段内容，图像url"),
-            sa.Column("embedding_text", sa.TEXT, nullable=False, default="", comment="知识点检索文本"),
-            sa.Column("refs", sa.JSON, nullable=False, default=list, comment="知识点在父块内引用的段落编号"),
             sa.Column("created_by", sa.BIGINT, nullable=False, default=0, comment="创建者"),
             sa.Column("created_at", sa.BIGINT, nullable=False, default=0, comment="创建时间"),
             sa.PrimaryKeyConstraint("id"),

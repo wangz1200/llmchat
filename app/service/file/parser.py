@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
     from app.state import State
 
-
 # Word 使用 Docling，PDF 仍可独立运行。
 _HAS_DOCLING = find_spec("docling") is not None
 if _HAS_DOCLING:
@@ -48,19 +47,16 @@ if _HAS_DOCLING:
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
-
 _HAS_PPTX = find_spec("pptx") is not None
 if _HAS_PPTX:
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE_TYPE
     from pptx.oxml import parse_xml
 
-
 _HAS_WIN32COM = find_spec("win32com") is not None
 if _HAS_WIN32COM:
     import pythoncom
     from win32com.client import DispatchEx
-
 
 _UNREADABLE = "无法辨认"
 _SKIPPED = {"SKIP", "EMPTY"}
@@ -138,17 +134,25 @@ class Parser:
     ) -> None:
         self.state = state
 
-    def _model(self, vlm: str) -> BaseChatModel | None:
+    def _model(
+            self,
+            vlm: str,
+    ) -> BaseChatModel | None:
         if not vlm:
             return None
         if self.state is None:
             raise ValueError("指定 vlm 时需要传入 State")
         return self.state.lm[vlm].to_langchain(thinking=False, temperature=0)
 
-    def _png(self, image: Image.Image) -> bytes:
+    def _png(
+            self,
+            image: Image.Image,
+    ) -> bytes:
         """统一输出 PNG。先限制长边，再按实际编码大小等比缩小，避免模糊细线和小字。"""
         if image.mode == "P":
-            image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+            image = image.convert(
+                "RGBA" if "transparency" in image.info else "RGB"
+            )
         elif image.mode == "1":
             image = image.convert("L")
         image.thumbnail((_IMAGE_MAX_EDGE, _IMAGE_MAX_EDGE), Image.Resampling.LANCZOS)
@@ -207,30 +211,83 @@ class Parser:
                 result.include_rect(label)
         return result & page
 
-    def _inline_png(self, png: bytes) -> str:
+    def _inline_png(
+            self,
+            png: bytes,
+    ) -> str:
         return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+    def _prepare_assets(
+            self,
+            folder: Path,
+    ) -> None:
+        (folder / "media").mkdir(exist_ok=True)
+        (folder / "table").mkdir(exist_ok=True)
 
     def _image_uri(
             self,
             png: bytes,
-            folder: Path | None,
+            folder: Path,
             numbers: Iterator[int],
     ) -> str:
-        if folder is None:
-            return self._inline_png(png)
         uri = f"media/{next(numbers):06d}.png"
-        (folder / "media").mkdir(exist_ok=True)
         (folder / uri).write_bytes(png)
         return uri
 
-    def _ask(self, model: BaseChatModel, prompt: str, png: bytes) -> str:
+    def _link_assets(
+            self,
+            content: str | BeautifulSoup,
+            folder: Path,
+            table_numbers: Iterator[int],
+            base_url: str = "",
+    ) -> str:
+        """保留正文中的表格，按阅读顺序编号并单独保存为 HTML。"""
+        base_url = base_url.strip()
+        prefix = (
+            f"{base_url.rstrip('/')}/" if base_url else ""
+        )
+        if isinstance(content, str):
+            if (
+                (
+                    not prefix or
+                    "<img " not in content
+                ) and
+                "<table" not in content
+            ):
+                return content
+            content = BeautifulSoup(content, "html.parser")
+        if prefix:
+            for image in content.find_all("img"):
+                image["src"] = f"{prefix}{image['src']}"
+        tables = content.find_all("table")
+        paths = []
+        for table in tables:
+            uri = f"table/{next(table_numbers):06d}.html"
+            table["src"] = f"{prefix}{uri}"
+            paths.append(folder / uri)
+        for table, path in zip(tables, paths):
+            path.write_text(str(table), encoding="utf-8")
+        return str(content)
+
+    def _ask(
+            self,
+            model: BaseChatModel,
+            prompt: str,
+            png: bytes,
+    ) -> str:
         content = [
             {"type": "text", "text": prompt},
             {"type": "image_url", "image_url": {"url": self._inline_png(png)}},
         ]
         return model.invoke([{"role": "user", "content": content}]).text.strip()
 
-    def _cell_html(self, tag: str, text: str, rowspan: int, colspan: int) -> str:
+    def _cell_html(
+            self,
+            tag: str,
+            text: str,
+            rowspan: int,
+            colspan: int,
+    ) -> str:
         attrs = ""
         if rowspan > 1:
             attrs += f" rowspan=\"{rowspan}\""
@@ -238,7 +295,11 @@ class Parser:
             attrs += f" colspan=\"{colspan}\""
         return f"<{tag}{attrs}>{text}</{tag}>"
 
-    def _transcription(self, text: str, table_only: bool) -> str:
+    def _transcription(
+            self,
+            text: str,
+            table_only: bool,
+    ) -> str:
         """只保留转录所需的 HTML 标签及合并单元格属性。"""
         soup = BeautifulSoup(text, "html.parser")
         blocks = {"table"}
@@ -266,10 +327,24 @@ class Parser:
         parts = soup.find_all(blocks, recursive=False)
         if (
             not parts or
-            (table_only and (len(parts) != 1 or not parts[0].find(["th", "td"])))
+            (
+                table_only and
+                (
+                    len(parts) != 1 or
+                    not parts[0].find(["th", "td"])
+                )
+            )
         ):
             raise ValueError("视觉模型未返回有效的 HTML 转录内容")
         return "\n".join(map(str, parts))
+
+    def to_html(
+            self,
+            file_path: str | Path,
+            vlm: str = "",
+            base_url: str = "",
+    ) -> str:
+        raise NotImplementedError
 
 
 class Word(Parser):
@@ -294,7 +369,11 @@ td p:empty, th p:empty { min-height: 0; }
 @media print { body { padding: 0 !important; } .table-scroll > table { min-width: 0 !important; } }
 """
 
-    def _render_pdf(self, source: Path, target: Path) -> None:
+    def _render_pdf(
+            self,
+            source: Path,
+            target: Path,
+    ) -> None:
         """仅对含叠加文字的 Word 副本启用本机排版。"""
         if not _HAS_WIN32COM:
             raise ModuleNotFoundError("Word 图片标注合成需要 Windows、Word 和 pywin32")
@@ -302,17 +381,41 @@ td p:empty, th p:empty { min-height: 0; }
             pythoncom.CoInitialize()
             stack.callback(pythoncom.CoUninitialize)
             app = DispatchEx("Word.Application")
-            stack.callback(app.Quit, 0)
+            stack.callback(
+                app.Quit,
+                0,
+            )
             app.AutomationSecurity = 3
             app.DisplayAlerts = 0
             update = app.Options.UpdateLinksAtOpen
-            stack.callback(setattr, app.Options, "UpdateLinksAtOpen", update)
+            stack.callback(
+                setattr,
+                app.Options,
+                "UpdateLinksAtOpen",
+                update,
+            )
             app.Options.UpdateLinksAtOpen = False
-            doc = app.Documents.Open(str(source), ReadOnly=True, Visible=False, AddToRecentFiles=False)
-            stack.callback(doc.Close, 0)
-            doc.ExportAsFixedFormat(str(target), 17)
+            doc = app.Documents.Open(
+                str(source),
+                ReadOnly=True,
+                Visible=False,
+                AddToRecentFiles=False,
+            )
+            stack.callback(
+                doc.Close,
+                0,
+            )
+            doc.ExportAsFixedFormat(
+                str(target),
+                17,
+            )
 
-    def _overlay_images(self, source: DocxDocument, path: Path, folder: Path) -> Path:
+    def _overlay_images(
+            self,
+            source: DocxDocument,
+            path: Path,
+            folder: Path,
+    ) -> Path:
         """用临时链接定位 Word 排版后的图框，同一组合图的子图和标注合并为一张图。"""
         body = source.element.body
         if not body.xpath(".//w:txbxContent | .//wp:anchor[@behindDoc='1' or @behindDoc='true']"):
@@ -323,7 +426,11 @@ td p:empty, th p:empty { min-height: 0; }
         prefix = f"https://{uuid4().hex}.invalid/"
         markers = []
         for index, shape in enumerate(shapes):
-            rid = source.part.relate_to(f"{prefix}{index}", RELATIONSHIP_TYPE.HYPERLINK, is_external=True)
+            rid = source.part.relate_to(
+                f"{prefix}{index}",
+                RELATIONSHIP_TYPE.HYPERLINK,
+                is_external=True,
+            )
             for props in shape.xpath("./wp:docPr | .//*[local-name()='cNvPr']"):
                 link = OxmlElement("a:hlinkClick")
                 link.set(qn("r:id"), rid)
@@ -342,14 +449,20 @@ td p:empty, th p:empty { min-height: 0; }
             for page in pdf:
                 boxes = defaultdict(pymupdf.Rect)
                 for link in page.get_links():
-                    uri = link.get("uri", "")
+                    uri = link.get(
+                        "uri",
+                        "",
+                    )
                     if uri.startswith(prefix):
                         boxes[int(uri[len(prefix):])].include_rect(link["from"])
                 if not boxes:
                     continue
                 blocks = [
                     (pymupdf.Rect(block[:4]), "".join(block[4].split()))
-                    for block in page.get_text("blocks", flags=pymupdf.TEXTFLAGS_TEXT)
+                    for block in page.get_text(
+                        "blocks",
+                        flags=pymupdf.TEXTFLAGS_TEXT,
+                    )
                     if block[4].strip()
                 ]
                 labels = [
@@ -360,7 +473,11 @@ td p:empty, th p:empty { min-height: 0; }
                     shape = shapes[index]
                     if not box.intersects(page.rect):
                         continue
-                    area = self._with_labels(box, labels, page.rect)
+                    area = self._with_labels(
+                        box,
+                        labels,
+                        page.rect,
+                    )
                     # 同段浮动文本框有时与图边界间隔几毫米，只补入能核对原文的标注。
                     text = "".join(shape.xpath("ancestor::w:p[1]//w:txbxContent//w:t/text()"))
                     text = "".join(text.split())
@@ -368,27 +485,46 @@ td p:empty, th p:empty { min-height: 0; }
                         if (
                             label in text and
                             box.y0 <= rect.y0 <= rect.y1 <= box.y1 and
-                            max(rect.x0 - box.x1, box.x0 - rect.x1) <= page.rect.width * 0.04
+                            max(
+                                rect.x0 - box.x1,
+                                box.x0 - rect.x1,
+                            ) <= page.rect.width * 0.04
                         ):
                             area.include_rect(rect)
-                    png = self._page_png(page, area, dpi=216)
+                    png = self._page_png(
+                        page,
+                        area,
+                        dpi=216,
+                    )
                     picture = source.part.new_pic_inline(
                         BytesIO(png),
                         int(area.width * 12700),
                         int(area.height * 12700),
                     )
-                    picture.replace(picture.docPr, shape.find(qn("wp:docPr")))
+                    picture.replace(
+                        picture.docPr,
+                        shape.find(qn("wp:docPr")),
+                    )
                     drawing = shape.getparent()
-                    drawing.replace(shape, picture)
+                    drawing.replace(
+                        shape,
+                        picture,
+                    )
                     choice = drawing.getparent()
                     if choice.tag.endswith("}Choice"):
                         alternate = choice.getparent()
-                        alternate.getparent().replace(alternate, drawing)
+                        alternate.getparent().replace(
+                            alternate,
+                            drawing,
+                        )
         target = folder / path.name
         source.save(target)
         return target
 
-    def _paragraph_style(self, paragraph: Paragraph) -> str:
+    def _paragraph_style(
+            self,
+            paragraph: Paragraph,
+    ) -> str:
         """段落直接格式优先于样式，保留对齐、缩进、段距和字号。"""
         direct = paragraph.paragraph_format
         style = paragraph.style
@@ -447,12 +583,20 @@ td p:empty, th p:empty { min-height: 0; }
             css.append(f"color:#{style.font.color.rgb}")
         if (
             direct.page_break_before or
-            (direct.page_break_before is None and inherited.page_break_before)
+            (
+                direct.page_break_before is None and
+                inherited.page_break_before
+            )
         ):
             css.append("break-before:page")
         return ";".join(css)
 
-    def _inline_image(self, tag: Tag, image: Tag, offset: int) -> None:
+    def _inline_image(
+            self,
+            tag: Tag,
+            image: Tag,
+            offset: int,
+    ) -> None:
         """Docling 将同段图片提到文字之前，按原文字符位置放回段内。"""
         figure = image.parent
         if (
@@ -469,7 +613,12 @@ td p:empty, th p:empty { min-height: 0; }
                 figure.decompose()
             return
 
-    def _table_style(self, soup: BeautifulSoup, table: Tag, original: Table) -> None:
+    def _table_style(
+            self,
+            soup: BeautifulSoup,
+            table: Tag,
+            original: Table,
+    ) -> None:
         """按 Word 网格还原列宽，跳过纵向合并单元格的延续位置。"""
         widths = [
             column.width or 0
@@ -504,7 +653,11 @@ td p:empty, th p:empty { min-height: 0; }
             if any(css):
                 tag["style"] = ";".join(css)
 
-    def _layout(self, source: DocxDocument, soup: BeautifulSoup) -> None:
+    def _layout(
+            self,
+            source: DocxDocument,
+            soup: BeautifulSoup,
+    ) -> None:
         """只给文本能对应的段落补充格式，保留 Docling 的标题、列表和富文本。"""
         section = source.sections[0]
         if (
@@ -541,9 +694,11 @@ td p:empty, th p:empty { min-height: 0; }
         page_break = False
         for paragraph in source.paragraphs:
             key = "".join(paragraph.text.split())
-            next_page = bool(paragraph._p.xpath(
-                "./w:pPr/w:sectPr[not(w:type[@w:val='continuous'])] | .//w:br[@w:type='page']"
-            ))
+            next_page = bool(
+                paragraph._p.xpath(
+                    "./w:pPr/w:sectPr[not(w:type[@w:val='continuous'])] | .//w:br[@w:type='page']"
+                )
+            )
             if not targets.get(key):
                 page_break |= next_page
                 continue
@@ -575,7 +730,7 @@ td p:empty, th p:empty { min-height: 0; }
             self,
             soup: BeautifulSoup,
             model: BaseChatModel | None,
-            folder: Path | None,
+            folder: Path,
     ) -> None:
         """在原位置保留图片或转录图片表格，原生表格不交给模型。"""
         numbers = count(1)
@@ -602,26 +757,28 @@ td p:empty, th p:empty { min-height: 0; }
             self,
             file_path: str | Path,
             vlm: str = "",
-            output_dir: str | Path | None = None,
+            base_url: str = "",
     ) -> str:
-        """返回完整 HTML。仅把文档图片交给可选的视觉模型，指定目录时外置图片。"""
+        """在 Word 文件同级目录保存同名 HTML、图片和表格。"""
         if not _HAS_DOCLING:
             raise ModuleNotFoundError("Word 解析需要安装 docling")
         path = Path(file_path)
         model = self._model(vlm)
-        folder = (
-            Path(output_dir) if output_dir is not None else None
+        converter = DocumentConverter(
+            allowed_formats=[InputFormat.DOCX, InputFormat.DOC, InputFormat.RTF],
         )
-        if folder is not None:
-            folder.mkdir(parents=True, exist_ok=True)
-        converter = DocumentConverter(allowed_formats=[InputFormat.DOCX, InputFormat.DOC, InputFormat.RTF])
         source = (
             WordDocument(path) if path.suffix.lower() == ".docx" else None
         )
         with TemporaryDirectory() as temporary:
-            if source is not None:
-                path = self._overlay_images(source, path, Path(temporary))
-            result = converter.convert(source=path)
+            input_path = (
+                self._overlay_images(
+                    source,
+                    path,
+                    Path(temporary),
+                ) if source is not None else path
+            )
+            result = converter.convert(source=input_path)
         if result.status != ConversionStatus.SUCCESS:
             raise ValueError(f"Word 转换不完整 {result.status} {result.errors}")
         html = HTMLDocSerializer(
@@ -638,13 +795,18 @@ td p:empty, th p:empty { min-height: 0; }
             group.name = "p"
         if source is not None:
             self._layout(source, soup)
-        self._images(soup, model, folder)
+        self._prepare_assets(path.parent)
+        self._images(soup, model, path.parent)
         for table in soup.find_all("table"):
             if not table.find_parent("table"):
                 table.wrap(soup.new_tag("div", attrs={"class": "table-scroll"}))
-        html = str(soup)
-        if folder is not None:
-            (folder / "document.html").write_text(html, encoding="utf-8")
+        html = self._link_assets(
+            content=soup,
+            folder=path.parent,
+            table_numbers=count(1),
+            base_url=base_url,
+        )
+        path.with_suffix(".html").write_text(html, encoding="utf-8")
         return html
 
 
@@ -653,7 +815,7 @@ class Excel(Parser):
     def __init__(
             self,
             state: State,
-    ):
+    ) -> None:
         self.state = state
 
 
@@ -683,7 +845,11 @@ td, th { vertical-align: middle; }
 }
 """
 
-    def _render(self, path: Path, directory: Path) -> Path:
+    def _render(
+            self,
+            path: Path,
+            directory: Path,
+    ) -> Path:
         """只读打开，导出静态原页。旧版 PPT 同时另存为临时 PPTX。"""
         if not _HAS_WIN32COM:
             raise ModuleNotFoundError("幻灯片原版渲染需要 Windows、PowerPoint 和 pywin32")
@@ -696,18 +862,32 @@ td, th { vertical-align: middle; }
             try:
                 app.AutomationSecurity = 3  # 禁用宏
                 app.DisplayAlerts = 1
-                deck = app.Presentations.Open(str(path), ReadOnly=True, Untitled=True, WithWindow=False)
+                deck = app.Presentations.Open(
+                    str(path),
+                    ReadOnly=True,
+                    Untitled=True,
+                    WithWindow=False,
+                )
                 stack.callback(deck.Close)
                 if path.suffix.lower() == ".ppt":
                     path = directory / "source.pptx"
-                    deck.SaveCopyAs(str(path), 24)  # ppSaveAsOpenXMLPresentation
+                    deck.SaveCopyAs(
+                        str(path),
+                        24,
+                    )  # ppSaveAsOpenXMLPresentation
             finally:
                 app.DisplayAlerts = alerts
                 app.AutomationSecurity = security
             width = deck.PageSetup.SlideWidth
             height = deck.PageSetup.SlideHeight
-            scale = 1920 / max(width, height)
-            for number in range(1, deck.Slides.Count + 1):
+            scale = 1920 / max(
+                width,
+                height,
+            )
+            for number in range(
+                1,
+                deck.Slides.Count + 1,
+            ):
                 deck.Slides(number).Export(
                     str(directory / f"{number}.png"),
                     "PNG",
@@ -733,15 +913,25 @@ td, th { vertical-align: middle; }
                 group = shape._element.xfrm
                 sx = width / (group.chExt.cx or 1)
                 sy = height / (group.chExt.cy or 1)
-                matrix.prescale(-sx if group.flipH else sx, -sy if group.flipV else sy)
-                matrix.pretranslate(-group.chOff.x - group.chExt.cx / 2, -group.chOff.y - group.chExt.cy / 2)
+                matrix.prescale(
+                    -sx if group.flipH else sx,
+                    -sy if group.flipV else sy,
+                )
+                matrix.pretranslate(
+                    -group.chOff.x - group.chExt.cx / 2,
+                    -group.chOff.y - group.chExt.cy / 2,
+                )
                 yield from self._shapes(shape.shapes, matrix * transform)
                 continue
             matrix.pretranslate(-cx, -cy)
             box = pymupdf.Rect(x, y, x + width, y + height) * (matrix * transform)
             yield box, shape
 
-    def _text(self, frame: TextFrame, tag: str = "p") -> str:
+    def _text(
+            self,
+            frame: TextFrame,
+            tag: str = "p",
+    ) -> str:
         """从原文提取段落、软换行、字段和上下标。"""
         paragraphs = []
         for paragraph in frame.paragraphs:
@@ -766,7 +956,10 @@ td, th { vertical-align: middle; }
             paragraphs.append(f"<{tag}>{''.join(parts)}</{tag}>")
         return "".join(paragraphs)
 
-    def _table_html(self, table: SlideTable) -> str:
+    def _table_html(
+            self,
+            table: SlideTable,
+    ) -> str:
         """合并区只输出起始单元格，保留空单元格和原始行列跨度。"""
         parts = ["<table>"]
         for index, row in enumerate(table.rows):
@@ -788,7 +981,7 @@ td, th { vertical-align: middle; }
             shape: BaseShape,
             image: Image.Image,
             model: BaseChatModel | None,
-            folder: Path | None,
+            folder: Path,
             numbers: Iterator[int],
     ) -> str:
         """直接截取渲染后的图形，保留图上叠加的文字、线条和标注。"""
@@ -866,7 +1059,7 @@ td, th { vertical-align: middle; }
             image: Image.Image,
             transform: pymupdf.Matrix,
             model: BaseChatModel | None,
-            folder: Path | None,
+            folder: Path,
             numbers: Iterator[int],
     ) -> str:
         """根据位置读取图文，避免按绘制层级把标题排在正文后。"""
@@ -905,9 +1098,19 @@ td, th { vertical-align: middle; }
             ):
                 heading = (
                     shape == title or
-                    (title is None and not parts and box.y0 < image.height / 4 and len(shape.text) <= 64)
+                    (
+                        title is None and
+                        not parts and
+                        box.y0 < image.height / 4 and
+                        len(shape.text) <= 64
+                    )
                 )
-                parts.append(self._text(shape.text_frame, "h2" if heading else "p"))
+                parts.append(
+                    self._text(
+                        shape.text_frame,
+                        "h2" if heading else "p",
+                    )
+                )
             # SmartArt 的文字保存在关联的图示数据里。
             for rel in shape._element.xpath("./a:graphic/a:graphicData/*/@r:dm"):
                 diagram = parse_xml(shape.part.related_part(rel).blob)
@@ -940,9 +1143,9 @@ td, th { vertical-align: middle; }
             self,
             file_path: str | Path,
             vlm: str = "",
-            output_dir: str | Path | None = None,
+            base_url: str = "",
     ) -> str:
-        """默认展示原页，展开可读取原生内容。视觉模型只识别图片和图表。"""
+        """在演示文稿同级目录保存同名 HTML、图片、表格及原页预览。"""
         if not _HAS_PPTX:
             raise ModuleNotFoundError("PowerPoint 解析需要安装 python-pptx")
         path = Path(file_path).resolve()
@@ -951,12 +1154,9 @@ td, th { vertical-align: middle; }
         if not path.is_file():
             raise FileNotFoundError(path)
         model = self._model(vlm)
-        folder = (
-            Path(output_dir) if output_dir is not None else None
-        )
-        if folder is not None:
-            (folder / "slides").mkdir(parents=True, exist_ok=True)
-        numbers = count(1)
+        folder = path.parent
+        image_numbers = count(1)
+        table_numbers = count(1)
         parts = [
             "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
@@ -964,31 +1164,55 @@ td, th { vertical-align: middle; }
         ]
         with TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            deck = Presentation(self._render(path, directory))
+            deck = Presentation(
+                self._render(
+                    path,
+                    directory,
+                )
+            )
+            self._prepare_assets(folder)
+            (folder / "slides").mkdir(exist_ok=True)
             width, height = deck.slide_width, deck.slide_height
             parts.append(f"<body style=\"--ratio:{width}/{height}\">")
-            for number, slide in enumerate(deck.slides, 1):
+            for number, slide in enumerate(
+                deck.slides,
+                1,
+            ):
                 preview = directory / f"{number}.png"
                 with Image.open(preview) as image:
-                    transform = pymupdf.Matrix(image.width / width, image.height / height)
-                    content = self._slide_html(slide, image, transform, model, folder, numbers)
+                    transform = pymupdf.Matrix(
+                        image.width / width,
+                        image.height / height,
+                    )
+                    content = self._slide_html(
+                        slide,
+                        image,
+                        transform,
+                        model,
+                        folder,
+                        image_numbers,
+                    )
+                    content = self._link_assets(
+                        content=content,
+                        folder=folder,
+                        table_numbers=table_numbers,
+                        base_url=base_url,
+                    )
                     png = (
                         self._png(image) if preview.stat().st_size > _IMAGE_MAX_BYTES else preview.read_bytes()
                     )
-                if folder is None:
-                    uri = self._inline_png(png)
-                else:
-                    uri = f"slides/{number:06d}.png"
-                    (folder / uri).write_bytes(png)
-                parts.extend([
-                    f"<section data-page=\"{number}\" style=\"background-image:url('{uri}')\">",
-                    f"<details><summary aria-label=\"第 {number} 页\"></summary>",
-                    f"<article>{content}</article></details></section>",
-                ])
+                uri = f"slides/{number:06d}.png"
+                (folder / uri).write_bytes(png)
+                parts.extend(
+                    [
+                        f"<section data-page=\"{number}\" style=\"background-image:url('{uri}')\">",
+                        f"<details><summary aria-label=\"第 {number} 页\"></summary>",
+                        f"<article>{content}</article></details></section>",
+                    ]
+                )
         parts.append("</body></html>")
         html = "\n".join(parts)
-        if folder is not None:
-            (folder / "document.html").write_text(html, encoding="utf-8")
+        path.with_suffix(".html").write_text(html, encoding="utf-8")
         return html
 
 
@@ -1029,13 +1253,18 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
             paths=paths,
             add_boxes=borders,
             strategy="lines_strict",
-            snap_tolerance=2 if clip is not None else 1,
+            snap_tolerance=(
+                2 if clip is not None else 1
+            ),
             join_tolerance=2,
         ).tables
         for table in tables:
             if (
                 min(table.row_count, table.col_count) >= 2 and
-                sum(pymupdf.Rect(cell).get_area() for cell in table.cells) >= pymupdf.Rect(table.bbox).get_area() * 0.99
+                sum(
+                    pymupdf.Rect(cell).get_area()
+                    for cell in table.cells
+                ) >= pymupdf.Rect(table.bbox).get_area() * 0.99
             ):
                 yield table
 
@@ -1059,9 +1288,15 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                 path["rect"].tl in bounds and
                 path["rect"].br in bounds and
                 any(
-                    item[0] in {"re", "qu"} or (
-                        item[0] == "l" and
-                        (abs(item[1].x - item[2].x) < 0.5 or abs(item[1].y - item[2].y) < 0.5)
+                    (
+                        item[0] in {"re", "qu"} or
+                        (
+                            item[0] == "l" and
+                            (
+                                abs(item[1].x - item[2].x) < 0.5 or
+                                abs(item[1].y - item[2].y) < 0.5
+                            )
+                        )
                     )
                     for item in path["items"]
                 )
@@ -1080,7 +1315,10 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                 return table
         return None
 
-    def _image_boxes(self, page: pymupdf.Page) -> list[pymupdf.Rect]:
+    def _image_boxes(
+            self,
+            page: pymupdf.Page,
+    ) -> list[pymupdf.Rect]:
         """保留所有可见图片，仅合并同一位置完全重合的图层。"""
         boxes = {}
         for image in page.get_image_info():
@@ -1089,18 +1327,38 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                 boxes[tuple(box)] = box
         return list(boxes.values())
 
-    def _image_input(self, png: bytes) -> bytes:
+    def _image_input(
+            self,
+            png: bytes,
+    ) -> bytes:
         """仅给送往视觉模型的细图补白，保留原图大小和像素。"""
         with Image.open(BytesIO(png)) as image:
             if min(image.size) >= _VLM_MIN_EDGE:
                 return png
-            width = max(image.width, _VLM_MIN_EDGE)
-            height = max(image.height, _VLM_MIN_EDGE)
-            canvas = Image.new("RGB", (width, height), "white")
-            canvas.paste(image, ((width - image.width) // 2, (height - image.height) // 2))
+            width = max(
+                image.width,
+                _VLM_MIN_EDGE,
+            )
+            height = max(
+                image.height,
+                _VLM_MIN_EDGE,
+            )
+            canvas = Image.new(
+                "RGB",
+                (width, height),
+                "white",
+            )
+            canvas.paste(
+                image,
+                ((width - image.width) // 2, (height - image.height) // 2),
+            )
             return self._png(canvas)
 
-    def _insert_region(self, regions: list[_Region], region: _Region) -> None:
+    def _insert_region(
+            self,
+            regions: list[_Region],
+            region: _Region,
+    ) -> None:
         """将模型漏标的内容插入同栏后续区域之前。"""
         center = (region.box.tl + region.box.br) / 2
         position = len(regions)
@@ -1113,7 +1371,11 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                 break
         regions.insert(position, region)
 
-    def _layout(self, page: pymupdf.Page, model: BaseChatModel) -> list[_Region]:
+    def _layout(
+            self,
+            page: pymupdf.Page,
+            model: BaseChatModel,
+    ) -> list[_Region]:
         """先由视觉模型定位，再按每张表格的范围提取原生网格。"""
         bounds = pymupdf.Rect(0, 0, 1000, 1000)
         scale = page.rect.torect(bounds)
@@ -1123,7 +1385,9 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
             self._page_png(page, page.rect),
         )
         match = re.search(r"```json\s*(.*?)```", reply, re.S)
-        data = json.loads(match.group(1) if match else reply)
+        data = json.loads(
+            match.group(1) if match else reply
+        )
         elements = (
             data["elements"] if isinstance(data, dict) else data
         )
@@ -1162,7 +1426,10 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
             self._insert_region(regions, _Region("image", image))
         return regions
 
-    def _local_layout(self, page: pymupdf.Page) -> list[_Region]:
+    def _local_layout(
+            self,
+            page: pymupdf.Page,
+    ) -> list[_Region]:
         """未指定视觉模型时保留原生表格、位图和独立矢量图。"""
         regions = [
             _Region("table", pymupdf.Rect(t.bbox), t)
@@ -1180,10 +1447,18 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
             # 只有贯穿整个区域的横、竖线时，这是文本边框或网格。
             bounds = box + (-1, -1, 1, 1)
             if all(
-                rect.is_empty and
-                (abs(rect.width - box.width) < 1 or abs(rect.height - box.height) < 1)
+                (
+                    rect.is_empty and
+                    (
+                        abs(rect.width - box.width) < 1 or
+                        abs(rect.height - box.height) < 1
+                    )
+                )
                 for rect in (path["rect"] for path in drawings)
-                if rect.tl in bounds and rect.br in bounds
+                if (
+                    rect.tl in bounds and
+                    rect.br in bounds
+                )
             ):
                 continue
             regions.append(_Region("image", box))
@@ -1227,7 +1502,10 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                 if (
                     reviewed_page is not None and
                     center.y > reviewed_page.height * 0.94 and
-                    (center.y > reviewed_page.height * 0.96 or self._text([line]).isdigit())
+                    (
+                        center.y > reviewed_page.height * 0.96 or
+                        self._text([line]).isdigit()
+                    )
                 ):
                     continue
                 remaining.append(line)
@@ -1244,7 +1522,11 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
         if reviewed_page is None:
             regions.sort(key=lambda r: (r.box.y0, r.box.x0))
 
-    def _text(self, lines: list[dict], clip: pymupdf.Rect | None = None) -> str:
+    def _text(
+            self,
+            lines: list[dict],
+            clip: pymupdf.Rect | None = None,
+    ) -> str:
         """按字符中心分配单元格，保留原始字形中的上标。"""
         parts = []
         for line in lines:
@@ -1273,7 +1555,11 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                 parts.append(text)
         return "<br/>".join(parts)
 
-    def _table(self, table: pymupdf.table.Table, blocks: list[dict]) -> str:
+    def _table(
+            self,
+            table: pymupdf.table.Table,
+            blocks: list[dict],
+    ) -> str:
         """由实际单元格的边界推导跨行、跨列，不把合并位置当作空单元格。"""
         bounds = pymupdf.Rect(table.bbox)
         lines = [
@@ -1335,7 +1621,10 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                 for box in self._image_boxes(page)
             ]
             regions.sort(key=lambda r: (r.box.y0, r.box.x0))
-            if model or not regions:
+            if (
+                model or
+                not regions
+            ):
                 regions.insert(0, _Region("scan", page.rect))
         else:
             regions = (
@@ -1349,7 +1638,10 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
             numbers_on_page = [
                 pymupdf.Rect(word[:4])
                 for word in page.get_text("words")
-                if any(char.isdigit() for char in word[4])
+                if any(
+                    char.isdigit()
+                    for char in word[4]
+                )
             ]
             for region in regions:
                 if region.kind == "image":
@@ -1359,7 +1651,11 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
                         if region.box.intersects(number):
                             area.include_rect(number)
                     region.box = area & page.rect
-            self._place_text(blocks, regions, page.rect if model else None)
+            self._place_text(
+                blocks,
+                regions,
+                page.rect if model else None,
+            )
         parts = []
         for index, region in enumerate(regions):
             if region.kind in {"heading", "text"}:
@@ -1414,28 +1710,6 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
             parts.append(f"<figure><img src=\"{uri}\" alt=\"{escape(label)}\"/></figure>")
         return "\n".join(parts)
 
-    def _link_assets(
-            self,
-            content: str,
-            folder: Path,
-            prefix: str,
-            table_numbers: Iterator[int],
-    ) -> str:
-        """为当前页的图片和表格添加链接，保留表格正文并单独保存表格。"""
-        if (
-            (not prefix or "<img " not in content) and
-            "<table" not in content
-        ):
-            return content
-        soup = BeautifulSoup(content, "html.parser")
-        for image in soup.find_all("img"):
-            image["src"] = f"{prefix}{image['src']}"
-        for table in soup.find_all("table"):
-            uri = f"table/{next(table_numbers):06d}.html"
-            table["src"] = f"{prefix}{uri}"
-            (folder / uri).write_text(str(table), encoding="utf-8")
-        return str(soup)
-
     def to_html(
             self,
             file_path: str | Path,
@@ -1446,10 +1720,6 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
         path = Path(file_path)
         folder = path.parent
         model = self._model(vlm)
-        base_url = base_url.strip()
-        prefix = (
-            f"{base_url.rstrip('/')}/" if base_url else ""
-        )
         image_numbers = count(1)
         table_numbers = count(1)
         parts = [
@@ -1459,15 +1729,19 @@ bbox 为 [左,上,右,下]，左上角 (0,0)，右下角 (1000,1000)，横纵分
         with pymupdf.open(path) as pdf:
             if not pdf.is_pdf:
                 raise ValueError("仅支持 PDF 文档")
-            (folder / "media").mkdir(exist_ok=True)
-            (folder / "table").mkdir(exist_ok=True)
+            self._prepare_assets(folder)
             for page in pdf:
-                content = self._page_html(page, model, folder, image_numbers)
+                content = self._page_html(
+                    page,
+                    model,
+                    folder,
+                    image_numbers,
+                )
                 content = self._link_assets(
                     content=content,
                     folder=folder,
-                    prefix=prefix,
                     table_numbers=table_numbers,
+                    base_url=base_url,
                 )
                 parts.append(f"<section data-page=\"{page.number + 1}\">{content}</section>")
         parts.append("</body></html>")

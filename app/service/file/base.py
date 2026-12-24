@@ -301,8 +301,6 @@ class QueryFileChunkFromDao:
             t_file_chunk.c.file_id.label("file_id"),
             t_file_chunk.c.keyword.label("keyword"),
             t_file_chunk.c.text.label("text"),
-            t_file_chunk.c.embedding_text.label("embedding_text"),
-            t_file_chunk.c.refs.label("refs"),
             t_file_chunk.c.created_by.label("user_id"),
             t_file_chunk.c.created_at.label("datetime"),
         )

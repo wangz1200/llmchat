@@ -180,5 +180,4 @@ class SyncFileTask(Task):
         from app.task.handler import SyncFileTask as SyncFileTaskHandler
         return SyncFileTaskHandler(state=self.state).run(
             task_id=task_id,
-            authorization=authorization,
         )

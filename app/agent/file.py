@@ -12,8 +12,8 @@ from langgraph.graph import END, START, StateGraph
 
 from app import shared
 from app.service.file.base import FileStore
+from app.service.file.extractor import Extractor
 from app.service.task.base import TaskProgress
-from app.shared.file.knowledge import KnowledgeExtractor, knowledge_chunks
 from app.shared.file.meta import FILE_META_SCHEMA_VERSION, extract_format_meta
 from app.state import State
 
@@ -420,26 +420,15 @@ class SyncFileAgent:
             self,
             html: str,
     ) -> list[dict]:
-        if self.chunk_size <= 0:
-            raise ValueError("chunk_size 必须大于 0")
-        result = []
-        list_ = shared.file.parser.convert_html_to_md_list(
-            html=html,
+        extractor = Extractor(
+            llm=self._model(
+                model=self.model,
+                thinking=self.thinking,
+                temperature=self.temperature,
+            ),
+            chunk_size=self.chunk_size,
         )
-        chunk = ""
-        chunks = []
-        for item in list_:
-            item = str(item).strip()
-            if not item:
-                continue
-            chunk = f"{chunk}\n\n{item}" if chunk else item
-            if len(chunk) >= self.chunk_size:
-                chunks.append(chunk)
-                chunk = ""
-        if chunk:
-            chunks.append(chunk)
-        result.extend({"text": chunk} for chunk in chunks)
-        return result
+        return extractor.extract_html(html, types=[FILE_TEXT_TYPE])
 
     def _split_text(
             self,
@@ -475,7 +464,7 @@ class SyncFileAgent:
             file_id: str | int | list[str | int],
             vector: str = "default",
     ) -> None:
-        """只索引父块提炼出的知识点，排除旧的原文切片和媒体记录。"""
+        """仅将正文的五要素写入向量库，使用原文所在记录的 ID。"""
         file_ids = shared.util.list_(file_id)
         if (
             not file_ids or
@@ -493,14 +482,10 @@ class SyncFileAgent:
                 "pid": chunk["chunk_pid"],
                 "type": FILE_TEXT_TYPE,
                 "file_id": chunk["file_id"],
-                "text": chunk["embedding_text"],
+                "text": chunk["keyword"],
             }
             for chunk in chunks
-            if (
-                chunk["chunk_pid"] and
-                chunk["embedding_text"] and
-                chunk["refs"]
-            )
+            if chunk["keyword"]
         ]
         self.store.delete_file_chunk_from_vector(
             file_id=file_ids,
@@ -668,15 +653,7 @@ class SyncFileAgent:
             self,
             state: SyncFileState,
     ) -> dict[str, Any]:
-        with self.task_log.node("整理原文父块并提取知识点"):
-            extractor = (
-                KnowledgeExtractor(
-                    state=self.state,
-                    model=self.model,
-                    thinking=self.thinking,
-                    temperature=self.temperature,
-                ) if FILE_TEXT_TYPE in self.type_ else None
-            )
+        with self.task_log.node("整理文件切片和提取结果"):
             chunks = []
             results = []
             wiki_updates = []
@@ -690,34 +667,22 @@ class SyncFileAgent:
                     })
                 user_id = int(file.get("user_id") or 0)
                 created_at = shared.util.date.now()
-                parents = [
+                file_chunks = [
                     {
-                        "id": shared.sid.new(),
+                        **item,
                         "pid": 0,
-                        "type": FILE_TEXT_TYPE,
                         "file_id": file_id,
-                        "keyword": "",
-                        "text": item["text"],
                         "created_by": user_id,
                         "created_at": created_at,
-                        "embedding_text": "",
-                        "refs": [],
                     }
                     for item in extracted.get("text", [])
-                    if item["text"].strip()
                 ]
-                file_chunks = parents.copy()
-                if extractor and parents:
-                    file_name = file["file_name"]
-                    project, separator, _ = Path(file_name).stem.partition("-")
-                    knowledge = extractor(
-                        chunks=parents,
-                        file_name=file_name,
-                        project=project if separator else "",
-                    )
-                    for parent, result in zip(parents, knowledge, strict=True):
-                        file_chunks.extend(knowledge_chunks(parent, result))
-                knowledge_count = len(file_chunks) - len(parents)
+                knowledge_count = sum(bool(item["keyword"]) for item in file_chunks)
+                if (
+                    FILE_TEXT_TYPE in self.type_ and
+                    not knowledge_count
+                ):
+                    raise ValueError(f"文件 {file_id} 未提取到有效五要素")
                 for key, chunk_type in (
                         ("images", FILE_IMAGE_TYPE),
                         ("tables", FILE_TABLE_TYPE),
@@ -728,17 +693,15 @@ class SyncFileAgent:
                         "type": chunk_type,
                         "file_id": file_id,
                         "keyword": item["name"],
-                        "text": item["src"],
-                        "embedding_text": "",
-                        "refs": [],
+                        "text": Extractor.media_url(file_id, item["src"]),
                         "created_by": user_id,
                         "created_at": created_at,
                     } for item in extracted.get(key, []))
                 chunks.extend(file_chunks)
-                self._log(f"文件 {file_id} 提取完成，父块/媒体 {len(file_chunks) - knowledge_count} 个，知识点 {knowledge_count} 个")
+                self._log(f"文件 {file_id} 提取完成，切片 {len(file_chunks)} 个，知识点 {knowledge_count} 个")
                 results.append({
                     "file_id": file_id,
-                    "chunk_count": len(file_chunks) - knowledge_count,
+                    "chunk_count": len(file_chunks),
                     "knowledge_count": knowledge_count,
                     "wiki": extracted.get("wiki", file.get("file_wiki") or ""),
                 })
