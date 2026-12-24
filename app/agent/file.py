@@ -233,7 +233,7 @@ class SyncFileAgent:
         soup = bs4.BeautifulSoup(html, features="lxml")
         results = []
         for index, tag in enumerate(soup.find_all(tag_name), start=1):
-            url = str(tag.get("url") or tag.get("src") or "").strip()
+            src = str(tag.get("src") or tag.get("url") or "").strip()
             above_parts = []
             above_length = 0
             for element in tag.previous_elements:
@@ -309,7 +309,7 @@ class SyncFileAgent:
                 raise ValueError(f"模型未返回有效的标签名称: {tag_name}/{index}")
             results.append({
                 "name": str(result["name"]).strip(),
-                "url": url,
+                "src": src,
             })
         return results
 
@@ -728,7 +728,7 @@ class SyncFileAgent:
                         "type": chunk_type,
                         "file_id": file_id,
                         "keyword": item["name"],
-                        "text": item["url"],
+                        "text": item["src"],
                         "embedding_text": "",
                         "refs": [],
                         "created_by": user_id,

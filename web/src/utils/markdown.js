@@ -7,11 +7,12 @@ marked.setOptions({
   breaks: true,
 })
 
-// 仅在预览时转换图片地址，让 DOMPurify 按浏览器原生属性校验。
+// 预览时解析服务地址占位符，兼容旧文档的 url 属性。
+const serverBase = /^http:\/\/(?:<|&lt;)(?:#\|SERVER_BASE_URL\|#|\|#SERVER_BASE_URL#\|)(?:>|&gt;)/
 DOMPurify.addHook('beforeSanitizeAttributes', (node) => {
-  if (node.nodeName !== 'IMG' || !node.hasAttribute('url')) return
-  const url = node.getAttribute('url').replace(/^http:\/\/(?:<#\|SERVER_BASE_URL\|#>|<\|#SERVER_BASE_URL#\|>)/, API_BASE)
-  node.setAttribute('src', url)
+  if (node.nodeName !== 'IMG' && node.nodeName !== 'TABLE') return
+  const src = node.getAttribute('src') || node.getAttribute('url')
+  if (src) node.setAttribute('src', src.replace(serverBase, API_BASE))
   node.removeAttribute('url')
 })
 
