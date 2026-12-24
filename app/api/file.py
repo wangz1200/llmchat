@@ -75,7 +75,7 @@ class FileSyncReq(BaseModel):
     data: FileSyncItem | list[FileSyncItem]
     chunk_size: int = 3000
     vector: str = "kb"
-    llm: str = Field(default="llm", validation_alias=AliasChoices("llm", "image_llm"))
+    llm: str = Field(default="qwen3_8-27b-gx", validation_alias=AliasChoices("llm", "image_llm"))
     vlm: str = ""
     type_: str | list[str] | None = None
     rebuild: bool = True

@@ -120,23 +120,19 @@ class Milvus(Vector):
             filter_: str | None = None,
             limit: int = 5,
             metric_type: str = "COSINE",
-            score: float = 0.5,
+            score: float | None = 0.5,
             offset: int = 0,
             nprobe: int | None = None,
             **kwargs,
     ):
         if not isinstance(emb[0], list):
             emb = [emb, ]
-        if metric_type.lower() == "l2":
-            radius = score
-            range_filter = 0
-        else:
-            radius = score
-            range_filter = 1
-        params = {
-            "radius": radius,
-            "range_filter": range_filter,
-        }
+        params = {}
+        if score is not None:
+            params["radius"] = score
+            params["range_filter"] = (
+                0 if metric_type.lower() == "l2" else 1
+            )
         if nprobe is not None:
             params["nprobe"] = nprobe
         res = self.client.search(

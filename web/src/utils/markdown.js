@@ -1,9 +1,18 @@
 import DOMPurify from 'dompurify'
 import { marked } from 'marked'
+import { API_BASE } from '@/api/http'
 
 marked.setOptions({
   gfm: true,
   breaks: true,
+})
+
+// 仅在预览时转换图片地址，让 DOMPurify 按浏览器原生属性校验。
+DOMPurify.addHook('beforeSanitizeAttributes', (node) => {
+  if (node.nodeName !== 'IMG' || !node.hasAttribute('url')) return
+  const url = node.getAttribute('url').replace(/^http:\/\/(?:<#\|SERVER_BASE_URL\|#>|<\|#SERVER_BASE_URL#\|>)/, API_BASE)
+  node.setAttribute('src', url)
+  node.removeAttribute('url')
 })
 
 /**

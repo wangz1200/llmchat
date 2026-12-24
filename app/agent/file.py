@@ -1,20 +1,21 @@
 from __future__ import annotations
 
+import json
+import re
 from functools import partial
 from hashlib import md5
-import json
 from pathlib import Path
-import re
 from typing import Any, Callable, TypedDict
+
 import bs4
 from langgraph.graph import END, START, StateGraph
 
 from app import shared
-from app.shared.file.meta import FILE_META_SCHEMA_VERSION, extract_format_meta
-from app.state import State
 from app.service.file.base import FileStore
 from app.service.task.base import TaskProgress
-from app.store.vector import KbVectorStore
+from app.shared.file.knowledge import KnowledgeExtractor, knowledge_chunks
+from app.shared.file.meta import FILE_META_SCHEMA_VERSION, extract_format_meta
+from app.state import State
 
 
 FILE_WIKI_TYPE = "file.wiki"
@@ -89,16 +90,14 @@ class SyncFileAgent:
     def __init__(
             self,
             state: State,
-            model: str = "default",
+            model: str = "qwen3_8-27b-gx",
             vlm: str = "",
             thinking: bool = False,
-            temperature: float = 0.6,
+            temperature: float = 0,
             *,
             file_id: str | int | list[str | int] | None = None,
             rebuild: bool = True,
             chunk_size: int = 3000,
-            split_size: int = 300,
-            overlap: int = 30,
             vector: str = "default",
             type_: str | list[str] | None = None,
             recursion_limit: int = 32,
@@ -118,12 +117,10 @@ class SyncFileAgent:
         self.file_ids: list[int] = []
         self.rebuild = bool(rebuild)
         self.chunk_size = int(chunk_size)
-        self.split_size = int(split_size)
-        self.overlap = int(overlap)
         self.vector = str(vector or "").strip()
         self.type_ = [
             str(value).strip().lower()
-            for value in shared.util.list_(type_ or list(FILE_CHUNK_TYPE))
+            for value in shared.util.list_(type_ or [FILE_TEXT_TYPE])
         ]
         self.recursion_limit = recursion_limit
         self.progress = progress
@@ -236,7 +233,7 @@ class SyncFileAgent:
         soup = bs4.BeautifulSoup(html, features="lxml")
         results = []
         for index, tag in enumerate(soup.find_all(tag_name), start=1):
-            src = str(tag.get("src") or tag.get("url") or "").strip()
+            url = str(tag.get("url") or tag.get("src") or "").strip()
             above_parts = []
             above_length = 0
             for element in tag.previous_elements:
@@ -312,7 +309,7 @@ class SyncFileAgent:
                 raise ValueError(f"模型未返回有效的标签名称: {tag_name}/{index}")
             results.append({
                 "name": str(result["name"]).strip(),
-                "src": src,
+                "url": url,
             })
         return results
 
@@ -450,7 +447,7 @@ class SyncFileAgent:
             split_size: int,
             overlap: int,
     ) -> list[str]:
-        """把父块切成带重叠的子块。"""
+        """为显式请求的 Wiki 提取生成上下文窗口。"""
         if split_size <= 0:
             raise ValueError("split_size 必须大于 0")
         if overlap < 0 or overlap >= split_size:
@@ -478,80 +475,40 @@ class SyncFileAgent:
             file_id: str | int | list[str | int],
             vector: str = "default",
     ) -> None:
+        """只索引父块提炼出的知识点，排除旧的原文切片和媒体记录。"""
         file_ids = shared.util.list_(file_id)
-        if not file_ids:
-            raise ValueError("文件ID不能为空")
-        if not vector or self.state.vector is None:
+        if (
+            not file_ids or
+            not vector or
+            self.state.vector is None
+        ):
             return
         chunks = self.store.query_file_chunk_from_dao(
             file_id=file_ids,
+            type_=FILE_TEXT_TYPE,
         )
-        if chunks:
-            self.store.delete_file_chunk_from_vector(
-                file_id=file_ids,
-                vector=vector,
+        points = [
+            {
+                "id": chunk["chunk_id"],
+                "pid": chunk["chunk_pid"],
+                "type": FILE_TEXT_TYPE,
+                "file_id": chunk["file_id"],
+                "text": chunk["embedding_text"],
+            }
+            for chunk in chunks
+            if (
+                chunk["chunk_pid"] and
+                chunk["embedding_text"] and
+                chunk["refs"]
             )
-            chunk_values = []
-            for chunk in chunks:
-                match chunk["chunk_type"]:
-                    case "file.image" | "file.table":
-                        text = chunk["keyword"]
-                    case _:
-                        text = chunk["text"]
-                chunk_values.append({
-                    "id": chunk["chunk_id"],
-                    "pid": chunk["chunk_pid"],
-                    "type": chunk["chunk_type"],
-                    "file_id": chunk["file_id"],
-                    "text": text,
-                })
-            self.store.add_file_chunk_to_vector(
-                data=chunk_values,
-                vector=vector,
-            )
-        files = self.store.query_file_from_dao(
+        ]
+        self.store.delete_file_chunk_from_vector(
             file_id=file_ids,
+            vector=vector,
         )
-        synced_file_ids = {
-            int(file["file_id"])
-            for file in files
-            if int(file.get("file_id") or 0) > 0
-        }
-        if synced_file_ids:
-            self.state.vector.delete(
-                filter_=(
-                    f"type == '{FILE_WIKI_TYPE}' AND file_id in "
-                    f"[{','.join(map(str, sorted(synced_file_ids)))}]"
-                ),
-                collection=vector,
-            )
-        wiki_values = []
-        for file in files:
-            current_file_id = int(file["file_id"])
-            wiki = str(file.get("file_wiki") or "").strip()
-            if not wiki:
-                continue
-            parts = [wiki]
-            if len(wiki.encode("utf-8")) > KbVectorStore.TEXT_MAX_BYTES:
-                # Milvus 按字节限长，UTF-8 每个字符最多占 4 字节。
-                parts = self._split_text(
-                    text=wiki,
-                    split_size=KbVectorStore.TEXT_MAX_BYTES // 4,
-                    overlap=self.WIKI_OVERLAP,
-                )
-            for part in parts:
-                wiki_values.append(
-                    {
-                        "id": shared.sid.new(),
-                        "pid": 0,
-                        "type": FILE_WIKI_TYPE,
-                        "file_id": current_file_id,
-                        "text": part,
-                    },
-                )
-        if wiki_values:
+        if points:
             self.store.add_file_chunk_to_vector(
-                data=wiki_values,
+                data=points,
                 vector=vector,
             )
 
@@ -589,10 +546,6 @@ class SyncFileAgent:
         with self.task_log.node("校验文件同步参数"):
             if self.chunk_size <= 0:
                 raise ValueError("chunk_size 必须大于 0")
-            if self.split_size <= 0:
-                raise ValueError("split_size 必须大于 0")
-            if self.overlap < 0 or self.overlap >= self.split_size:
-                raise ValueError("overlap 必须满足 0 <= overlap < split_size")
             file_ids = []
             for value in shared.util.list_(self.file_id):
                 try:
@@ -715,7 +668,15 @@ class SyncFileAgent:
             self,
             state: SyncFileState,
     ) -> dict[str, Any]:
-        with self.task_log.node("整理父子切片"):
+        with self.task_log.node("整理原文父块并提取知识点"):
+            extractor = (
+                KnowledgeExtractor(
+                    state=self.state,
+                    model=self.model,
+                    thinking=self.thinking,
+                    temperature=self.temperature,
+                ) if FILE_TEXT_TYPE in self.type_ else None
+            )
             chunks = []
             results = []
             wiki_updates = []
@@ -729,39 +690,34 @@ class SyncFileAgent:
                     })
                 user_id = int(file.get("user_id") or 0)
                 created_at = shared.util.date.now()
-                file_chunks = []
-                child_count = 0
-                for item in extracted.get("text", []):
-                    text = str(item.get("text") or "").strip()
-                    if not text:
-                        continue
-                    parent_id = shared.sid.new()
-                    file_chunks.append({
-                        "id": parent_id,
+                parents = [
+                    {
+                        "id": shared.sid.new(),
                         "pid": 0,
                         "type": FILE_TEXT_TYPE,
                         "file_id": file_id,
                         "keyword": "",
-                        "text": text,
+                        "text": item["text"],
                         "created_by": user_id,
                         "created_at": created_at,
-                    })
-                    for piece in self._split_text(
-                            text=text,
-                            split_size=self.split_size,
-                            overlap=self.overlap,
-                    ):
-                        child_count += 1
-                        file_chunks.append({
-                            "id": shared.sid.new(),
-                            "pid": parent_id,
-                            "type": FILE_TEXT_TYPE,
-                            "file_id": file_id,
-                            "keyword": "",
-                            "text": piece,
-                            "created_by": user_id,
-                            "created_at": created_at,
-                        })
+                        "embedding_text": "",
+                        "refs": [],
+                    }
+                    for item in extracted.get("text", [])
+                    if item["text"].strip()
+                ]
+                file_chunks = parents.copy()
+                if extractor and parents:
+                    file_name = file["file_name"]
+                    project, separator, _ = Path(file_name).stem.partition("-")
+                    knowledge = extractor(
+                        chunks=parents,
+                        file_name=file_name,
+                        project=project if separator else "",
+                    )
+                    for parent, result in zip(parents, knowledge, strict=True):
+                        file_chunks.extend(knowledge_chunks(parent, result))
+                knowledge_count = len(file_chunks) - len(parents)
                 for key, chunk_type in (
                         ("images", FILE_IMAGE_TYPE),
                         ("tables", FILE_TABLE_TYPE),
@@ -772,16 +728,18 @@ class SyncFileAgent:
                         "type": chunk_type,
                         "file_id": file_id,
                         "keyword": item["name"],
-                        "text": item["src"],
+                        "text": item["url"],
+                        "embedding_text": "",
+                        "refs": [],
                         "created_by": user_id,
                         "created_at": created_at,
                     } for item in extracted.get(key, []))
                 chunks.extend(file_chunks)
-                self._log(f"文件 {file_id} 提取完成，父块/媒体 {len(file_chunks) - child_count} 个，子块 {child_count} 个")
+                self._log(f"文件 {file_id} 提取完成，父块/媒体 {len(file_chunks) - knowledge_count} 个，知识点 {knowledge_count} 个")
                 results.append({
                     "file_id": file_id,
-                    "chunk_count": len(file_chunks) - child_count,
-                    "child_chunk_count": child_count,
+                    "chunk_count": len(file_chunks) - knowledge_count,
+                    "knowledge_count": knowledge_count,
                     "wiki": extracted.get("wiki", file.get("file_wiki") or ""),
                 })
             return {
@@ -790,7 +748,7 @@ class SyncFileAgent:
                 "result": {
                     "files": results,
                     "chunk_count": sum(item["chunk_count"] for item in results),
-                    "child_chunk_count": sum(item["child_chunk_count"] for item in results),
+                    "knowledge_count": sum(item["knowledge_count"] for item in results),
                 } if chunks else None,
             }
 
@@ -809,6 +767,7 @@ class SyncFileAgent:
                 if state["chunks"]:
                     self.store.delete_file_chunk_from_dao(
                         file_id=self.file_ids,
+                        type_=self.type_,
                         tx=tx,
                     )
                     self.store.add_file_chunk_to_dao(
@@ -876,7 +835,12 @@ class SyncFileAgent:
             self,
             state: SyncFileState,
     ) -> str:
-        return "vector" if self.vector else "finish"
+        if (
+            self.vector and
+            FILE_TEXT_TYPE in self.type_
+        ):
+            return "vector"
+        return "finish"
 
     def stream(self):
         graph = self._build()

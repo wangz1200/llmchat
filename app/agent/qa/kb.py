@@ -75,11 +75,11 @@ class Store:
 class RAG:
 
     EXTRACT_PROMPT = """## 任务
-从用户的单个问题中提取检索关键词。保留原问，不拆分问题，不回答问题。
+从用户的单个问题中提取可直接用于向量检索的关键词短语。不要复述原问、拆分问题或回答问题。
 
 ## 提取规则
-1. query 原样保留用户输入，包括标点、数字和标识符。
-2. keywords 中的每个短语都要能单独用于检索。写明用户指定的项目、业务对象和要查的操作或规则。
+1. keywords 是非空字符串数组。每个短语用空格连接关键词，去掉疑问词和语气词。
+2. 每个短语都要能独立检索。写明用户指定的项目、业务对象和要查的操作或规则。
 3. 同一对象使用同一名称。保留影响检索的状态、时间范围、否定和例外条件。
 4. 去掉重复短语。不要补造项目名、原因、解决方法或结论。
 
@@ -89,7 +89,6 @@ class RAG:
 
 ```json
 {
-    "query": "工单平台已提交的工单还能撤回吗？",
     "keywords": ["工单平台 已提交工单 撤回条件", "工单平台 已提交工单 撤回权限"]
 }
 ```"""
@@ -107,8 +106,8 @@ class RAG:
             self,
             question: str,
             model: str,
-    ) -> dict:
-        """提取原始问题和检索关键词。"""
+    ) -> list[str]:
+        """提取用于向量检索的关键词短语。"""
         llm = self.state.lm[model].to_langchain(
             thinking=False,
             temperature=0,
@@ -126,17 +125,24 @@ class RAG:
         )
         if not match:
             raise ValueError("模型未返回 json 代码块")
-        result = json.loads(match.group(1))
-        return {
-            "query": question,
-            "keywords": result["keywords"],
-        }
+        keywords = json.loads(match.group(1))["keywords"]
+        if (
+            not isinstance(keywords, list) or
+            not all(isinstance(term, str) for term in keywords)
+        ):
+            raise ValueError("检索关键词必须是字符串数组")
+        return [
+            term.strip()
+            for term in keywords
+            if term.strip() and term.strip() != question.strip()
+        ]
 
     def _search(
             self,
             text: str,
             vector: str = "kb",
-            score: float = 0.7,
+            score: float | None = 0.7,
+            limit: int = 16_384,
     ) -> list[dict]:
         """合并命中同一父片段的结果，从数据库读取文件信息和父片段正文。"""
         embedding = self.state.embedder.embed(
@@ -148,7 +154,7 @@ class RAG:
             fields=["id", "pid", "file_id"],
             filter_="type == \"file.text\"",
             score=score,
-            limit=16_384,
+            limit=limit,
             nprobe=128,
         )
         if not hits:
@@ -243,26 +249,27 @@ class RAG:
     def run(
             self,
             text: str,
-            model: str | None = None,
+            model: str,
             vector: str = "kb",
-            embedding_score: float = 0.7,
+            embedding_score: float | None = None,
             rerank_score: float = 0.8,
             rerank_concurrency: int = 4,
+            top_k: int = 20,
     ) -> list[dict]:
-        """默认仅检索原问题，指定模型时补充关键词检索，统一用原问题精排。"""
-        terms = [text]
-        if model:
-            extracted = self._extract(
-                question=text,
-                model=model,
-            )
-            terms.extend(extracted["keywords"])
+        """每组关键词召回前 top_k 条，合并去重后用原问题精排原文。"""
+        if top_k < 1:
+            raise ValueError("top_k 必须大于 0")
+        terms = self._extract(
+            question=text,
+            model=model,
+        )
         chunks = {}
         for term in dict.fromkeys(terms):
             for chunk in self._search(
                 text=term,
                 vector=vector,
                 score=embedding_score,
+                limit=top_k,
             ):
                 key = (chunk["file_id"], chunk["id"])
                 if (

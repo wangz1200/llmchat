@@ -301,6 +301,8 @@ class QueryFileChunkFromDao:
             t_file_chunk.c.file_id.label("file_id"),
             t_file_chunk.c.keyword.label("keyword"),
             t_file_chunk.c.text.label("text"),
+            t_file_chunk.c.embedding_text.label("embedding_text"),
+            t_file_chunk.c.refs.label("refs"),
             t_file_chunk.c.created_by.label("user_id"),
             t_file_chunk.c.created_at.label("datetime"),
         )
@@ -430,6 +432,8 @@ class DeleteFileChunkFromDao:
             chunk_id: str | int | list[str | int] | None = None,
             file_id: str | int | list[str | int] | None = None,
             tx: sa.Connection | None = None,
+            *,
+            type_: list[str] | None = None,
     ) -> None:
         if not chunk_id and not file_id:
             raise ValueError("chunk_id 和 file_id 不能同时为空")
@@ -445,6 +449,8 @@ class DeleteFileChunkFromDao:
         if file_id:
             v_ = shared.util.list_(file_id)
             conditions.append(t_file_chunk.c.file_id.in_(v_))
+        if type_ is not None:
+            conditions.append(t_file_chunk.c.type.in_(type_))
         stmt = stmt.where(*conditions)
         with self.state.dao.begin(tx=tx) as tx_:
             tx_.execute(stmt)

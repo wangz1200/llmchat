@@ -3,12 +3,15 @@ from __future__ import annotations
 from ipaddress import ip_address
 from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
+
 import httpx
+from docling.datamodel.vlm_engine_options import ApiVlmEngineOptions, VlmEngineType
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
 from langchain_qwq import ChatQwen
+from pydantic import AnyUrl
 
 
 __all__ = (
@@ -348,6 +351,16 @@ class LLM(Model):
             raise ValueError(f"不支持的 reasoning_effort: {effort!r}")
         return effort
 
+    def _thinking_params(self, provider: str, thinking: bool) -> dict:
+        return {
+            "qwen": {
+                "enable_thinking": thinking,
+                "chat_template_kwargs": {"enable_thinking": thinking},
+            },
+            "deepseek": {"thinking": {"type": "enabled" if thinking else "disabled"}},
+            "openai": {},
+        }[provider]
+
     def to_qwen(
             self,
             **kwargs: Any,
@@ -361,17 +374,15 @@ class LLM(Model):
         for name, default in sampling.items():
             value = getattr(self, name)
             sampling[name] = kwargs.get(name, default if value is None else value)
-        chat_template_kwargs = {"enable_thinking": thinking}
-        if thinking:
-            chat_template_kwargs["preserve_thinking"] = True
         extra_body = {
-            "enable_thinking": thinking,
-            "chat_template_kwargs": chat_template_kwargs,
+            **self._thinking_params("qwen", thinking),
             "top_k": sampling.pop("top_k"),
             "min_p": sampling.pop("min_p"),
             "repetition_penalty": sampling.pop("repetition_penalty"),
         }
         if thinking:
+            chat_template_kwargs = extra_body["chat_template_kwargs"]
+            chat_template_kwargs["preserve_thinking"] = True
             effort = self._get_reasoning_effort(**kwargs)
             host = urlsplit(base_url).hostname or ""
             dashscope = host.endswith((".aliyuncs.com", ".alibabacloud.com"))
@@ -426,13 +437,7 @@ class LLM(Model):
             **sampling,
             "presence_penalty": kwargs.get("presence_penalty", self.presence_penalty),
             "frequency_penalty": kwargs.get("frequency_penalty", self.frequency_penalty),
-            "extra_body": {
-                "thinking": {
-                    "type": (
-                        "enabled" if thinking else "disabled"
-                    ),
-                },
-            },
+            "extra_body": self._thinking_params("deepseek", thinking),
             **self._ssl_options(**kwargs),
         }
         if thinking:
@@ -470,6 +475,29 @@ class LLM(Model):
             params["presence_penalty"] = kwargs.get("presence_penalty", self.presence_penalty)
             params["frequency_penalty"] = kwargs.get("frequency_penalty", self.frequency_penalty)
         return ChatOpenAI(**params)
+
+    def to_docling(
+            self,
+            **kwargs: Any,
+    ) -> ApiVlmEngineOptions:
+        base_url = kwargs.get("base_url", self.url).rstrip("/").removesuffix("/chat/completions")
+        api_key = kwargs.get("api_key", self.key)
+        thinking = kwargs.get("thinking", self.thinking)
+        temperature = kwargs.get("temperature", self.temperature)
+        params = {
+            "model": kwargs.get("model", self.model),
+            "max_tokens": kwargs.get("max_tokens", self.max_tokens) or self.MAX_TOKENS,
+            **self._thinking_params(self.provider, thinking),
+        }
+        if temperature is not None:
+            params["temperature"] = temperature
+        return ApiVlmEngineOptions(
+            engine_type=VlmEngineType.API,
+            url=AnyUrl(f"{base_url}/chat/completions"),
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+            params=params,
+            timeout=kwargs.get("timeout", 120),
+        )
 
     def to_langchain(
             self,

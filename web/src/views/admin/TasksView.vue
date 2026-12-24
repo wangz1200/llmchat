@@ -258,8 +258,6 @@ function defaultTaskData(taskType) {
     vector: 'kb',
     rebuild: false,
     chunk_size: 3000,
-    split_size: 300,
-    overlap: 30,
     type_: ['file.text'],
   } : {})
 }
@@ -327,14 +325,12 @@ async function save() {
       error.value = '请在任务参数中填写有效的 file_id，可填写单个文件 ID 或 ID 数组'
       return
     }
-    const types = Array.isArray(data.type_) ? data.type_ : data.type_ ? [data.type_] : []
-    const needsLlm = !types.length || types.some(type => ['file.image', 'file.table'].includes(String(type).trim().toLowerCase()))
-    if ((needsLlm || form.vlm) && (syncModelsLoading.value || syncModelsError.value)) return
-    if (needsLlm && !llmModels.value.some(item => item.name === form.llm)) {
-      error.value = '请选择图片和表格命名模型'
+    if (syncModelsLoading.value || syncModelsError.value) return
+    if (!llmModels.value.some(item => item.name === form.llm)) {
+      error.value = '请选择知识提取模型'
       return
     }
-    data.llm = needsLlm ? form.llm : ''
+    data.llm = form.llm
     data.vlm = form.vlm
   }
   error.value = ''
@@ -605,7 +601,7 @@ async function save() {
           </div>
           <div class="form-grid">
             <div class="field">
-              <label class="field-label" for="task-llm">图片和表格命名模型</label>
+              <label class="field-label" for="task-llm">知识提取模型</label>
               <select id="task-llm" v-model="form.llm" class="select" :disabled="syncModelsLoading || saving">
                 <option value="" disabled>请选择模型</option>
                 <option v-for="item in llmModels" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>

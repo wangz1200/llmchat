@@ -9,6 +9,19 @@ import yaml
 from app import shared
 
 
+def _database_password(
+        settings: dict,
+) -> str:
+    """优先从本机独立的密码文件读取，兼容已有的内联配置。"""
+    path = settings.get("password_file")
+    if not path:
+        return settings.get("password") or ""
+    password = Path(path).expanduser().read_text(encoding="utf-8").rstrip("\r\n")
+    if not password:
+        raise ValueError(f"数据库密码文件为空: {path}")
+    return password
+
+
 @dataclass
 class Root:
 
@@ -335,7 +348,7 @@ class Config:
             host=dao_data["host"],
             port=dao_data["port"],
             user=dao_data["user"],
-            password=dao_data["password"],
+            password=_database_password(dao_data),
             name=dao_data["name"],
             schema=str(dao_data.get("schema") or "").strip(),
             ssl_mode=str(dao_data.get("ssl_mode") or "").strip(),
@@ -365,7 +378,7 @@ class Config:
             name=vector_data["name"],
             dim=vector_dim,
             user=vector_data.get("user", "") or "",
-            password=vector_data.get("password", "") or "",
+            password=_database_password(vector_data),
             collection=collections,
         )
         graph_data = data.get("graph") or {}

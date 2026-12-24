@@ -113,8 +113,8 @@ def _write_html(
     )
     images = soup.find_all("img")
     for image in images:
-        name = Path(str(image["src"]).replace("\\", "/")).name
-        image["src"] = f"{base_url}/media/{name}"
+        name = Path(str(image.attrs.pop("src")).replace("\\", "/")).name
+        image["url"] = f"{base_url}/media/{name}"
         image["alt"] = ""
         if vlm:
             image["alt"] = extract_image_info(
@@ -131,7 +131,7 @@ def _write_html(
         )
         for table in tables:
             name = f"{index:06d}.html"
-            table["src"] = f"{base_url}/table/{name}"
+            table["url"] = f"{base_url}/table/{name}"
             path = table_dir / name
             path.write_text(
                 str(table),

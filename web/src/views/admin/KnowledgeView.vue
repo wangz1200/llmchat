@@ -125,10 +125,8 @@ const syncForm = reactive({
   vlm: '',
   rebuild: false,
   thinking: false,
-  temperature: 0.6,
+  temperature: 0,
   chunk_size: 3000,
-  split_size: 300,
-  overlap: 30,
   type_: ['file.text'],
 })
 const syncTypes = [
@@ -136,7 +134,7 @@ const syncTypes = [
   { value: 'file.image', label: '图片' },
   { value: 'file.table', label: '表格' },
 ]
-const needsSyncLlm = computed(() => syncForm.type_.some(type => type === 'file.image' || type === 'file.table'))
+const needsSyncLlm = computed(() => syncForm.type_.length > 0)
 const syncOptionsBlocked = computed(() => (
   (needsSyncLlm.value || Boolean(syncForm.vlm)) && (syncLoading.value || Boolean(syncOptionsError.value))
 ))
@@ -169,8 +167,8 @@ function openSync(file) {
   if (syncingId.value) return
   syncTarget.value = file
   Object.assign(syncForm, {
-    llm: '', vlm: '', rebuild: false, thinking: false, temperature: 0.6,
-    chunk_size: 3000, split_size: 300, overlap: 30,
+    llm: '', vlm: '', rebuild: false, thinking: false, temperature: 0,
+    chunk_size: 3000,
     type_: ['file.text'],
   })
   syncError.value = ''
@@ -191,7 +189,7 @@ async function doSync() {
   if (syncingId.value || !syncTarget.value || syncOptionsBlocked.value) return
   syncError.value = ''
   if (needsSyncLlm.value && !syncModels.llm_models.some(item => item.name === syncForm.llm)) {
-    syncError.value = '请选择图片和表格命名模型'
+    syncError.value = '请选择知识提取模型'
     return
   }
   if (syncForm.vlm && !syncModels.vlm_models.some(item => item.name === syncForm.vlm)) {
@@ -203,15 +201,9 @@ async function doSync() {
     return
   }
   const chunkSize = Number(syncForm.chunk_size)
-  const splitSize = Number(syncForm.split_size)
-  const overlap = Number(syncForm.overlap)
   const temperature = Number(syncForm.temperature)
-  if (!Number.isInteger(chunkSize) || chunkSize <= 0 || !Number.isInteger(splitSize) || splitSize <= 0) {
-    syncError.value = '父片段长度和子片段长度必须是正整数'
-    return
-  }
-  if (syncForm.overlap === '' || !Number.isInteger(overlap) || overlap < 0 || overlap >= splitSize) {
-    syncError.value = '重叠长度必须是非负整数，且小于子片段长度'
+  if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
+    syncError.value = '父片段长度必须是正整数'
     return
   }
   if (syncForm.temperature === '' || !Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
@@ -233,8 +225,6 @@ async function doSync() {
         thinking: Boolean(syncForm.thinking),
         temperature,
         chunk_size: chunkSize,
-        split_size: splitSize,
-        overlap,
         type_: [...syncForm.type_],
       },
       remark: '知识管理列表手动触发',
@@ -538,7 +528,7 @@ async function refresh() {
         </div>
         <div class="form-grid">
           <div v-if="needsSyncLlm" class="field">
-            <label class="field-label" for="sync-llm">图片和表格命名模型<span class="req">*</span></label>
+            <label class="field-label" for="sync-llm">知识提取模型<span class="req">*</span></label>
             <select id="sync-llm" v-model="syncForm.llm" class="select" :disabled="syncLoading || Boolean(syncingId)">
               <option value="" disabled>请选择模型</option>
               <option v-for="item in syncModels.llm_models" :key="item.name" :value="item.name">{{ item.model || item.name }}</option>
@@ -573,8 +563,6 @@ async function refresh() {
           <div class="form-stack">
             <div class="form-grid">
               <div class="field"><label class="field-label" for="sync-chunk-size">父片段长度（字符）</label><input id="sync-chunk-size" v-model.number="syncForm.chunk_size" class="input" type="number" min="1" step="1" :disabled="Boolean(syncingId)" /></div>
-              <div class="field"><label class="field-label" for="sync-split-size">子片段长度（字符）</label><input id="sync-split-size" v-model.number="syncForm.split_size" class="input" type="number" min="1" step="1" :disabled="Boolean(syncingId)" /></div>
-              <div class="field"><label class="field-label" for="sync-overlap">重叠长度（字符）</label><input id="sync-overlap" v-model.number="syncForm.overlap" class="input" type="number" min="0" :max="Math.max(0, Number(syncForm.split_size) - 1)" step="1" :disabled="Boolean(syncingId)" /></div>
               <div class="field"><label class="field-label" for="sync-temperature">温度</label><input id="sync-temperature" v-model.number="syncForm.temperature" class="input" type="number" min="0" max="2" step="0.1" :disabled="Boolean(syncingId)" /></div>
             </div>
             <label class="switch"><input v-model="syncForm.thinking" type="checkbox" :disabled="Boolean(syncingId)" /><span class="switch-track"></span>启用思考模式</label>
