@@ -1,3 +1,12 @@
+"""
+在项目根目录使用 GX 开发配置启动服务
+    python run_app.py -c config/config.yaml --workers 1
+
+调试时开启热重载和 DEBUG 日志
+    python run_app.py -c config/config.yaml --workers 1 -d
+"""
+
+
 import argparse
 import os
 from contextlib import asynccontextmanager
@@ -179,12 +188,3 @@ if __name__ == "__main__":
         workers=args.workers,
         debug=args.debug,
     )
-
-
-"""
-在项目根目录使用 GX 开发配置启动服务
-    python run_app.py -c config/config.yaml --workers 1
-
-调试时开启热重载和 DEBUG 日志
-    python run_app.py -c config/config.yaml --workers 1 -d
-"""

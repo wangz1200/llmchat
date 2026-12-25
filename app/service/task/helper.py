@@ -177,7 +177,7 @@ class SyncFileTask(Task):
             task_id: str | int,
             authorization: str = "",
     ) -> dict | None:
-        from app.task.handler import SyncFileTask as SyncFileTaskHandler
+        from app.task.worker import SyncFileTask as SyncFileTaskHandler
         return SyncFileTaskHandler(state=self.state).run(
             task_id=task_id,
         )

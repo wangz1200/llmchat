@@ -1,28 +1,23 @@
 from __future__ import annotations
 
 from app import shared
-from app.state import State
-from app.service.task.base import QueryTaskFromDao
 from app.service.file.base import (
-    QueryFileFromDao,
     AddFileChunkToDao,
-    DeleteFileChunkFromDao,
     AddFileChunkToVector,
+    DeleteFileChunkFromDao,
     DeleteFileChunkFromVector,
-)
-from app.service.file.parser import (
-    Parser,
-    Word,
-    PowerPoint,
-    PDF,
+    QueryFileFromDao,
 )
 from app.service.file.extractor import Extractor
+from app.service.file.parser import PDF, Parser, PowerPoint, Word
+from app.service.task.base import QueryTaskFromDao
+from app.state import State
 
 
-BASE_URL = "http://<#|BASE_URL|#>"
+_BASE_URL = "http://<#|BASE_URL|#>"
 
 
-class Store:
+class _Store:
 
     def __init__(
             self,
@@ -55,7 +50,10 @@ class Store:
             status: str = "running",
     ) -> None:
         dao = self.state.dao
-        stmt = dao.insert(dao.table.get("task_log")).values(
+        stmt = dao.insert(
+            dao.table.get("task_log"),
+            update=None,
+        ).values(
             id=shared.sid.new(),
             task_id=task["task_id"],
             status=status,
@@ -75,7 +73,9 @@ class Store:
         """先写入新知识向量，数据库提交后仅清理被替换的旧切片向量。"""
         dao = self.state.dao
         table = dao.table.get("file_chunk")
-        stmt = dao.select(table.c.id).where(
+        stmt = dao.select(
+            table.c.id,
+        ).where(
             table.c.file_id == file_id,
             table.c.type.in_(types),
         )
@@ -108,6 +108,7 @@ class Store:
                 )
                 self.add_file_chunk_to_dao(
                     data=chunks,
+                    update=None,
                     tx=tx,
                 )
         except Exception:
@@ -131,14 +132,14 @@ class SyncFileTask:
 
     """同步文件的五要素及其向量，按需保存图片和表格索引。"""
 
-    TASK_TYPE = "file.sync"
+    TYPE = "file.sync"
 
     def __init__(
             self,
             state: State,
     ) -> None:
         self.state = state
-        self.store = Store(
+        self.store = _Store(
             state=self.state,
         )
 
@@ -169,7 +170,7 @@ class SyncFileTask:
         parser.to_html(
             file_path=folder / f"{file_id}.{ext}",
             vlm=str(data.get("vlm") or "").strip(),
-            base_url=f"{BASE_URL}/file/{file_id}",
+            base_url=f"{_BASE_URL}/file/{file_id}",
         )
         return str(html_path)
 
@@ -185,7 +186,10 @@ class SyncFileTask:
         for item in items:
             text = item["text"]
             if item["type"] in {"file.image", "file.table"}:
-                text = Extractor.media_url(file_id, text)
+                text = Extractor.media_url(
+                    file_id=file_id,
+                    src=text,
+                )
             chunks.append({
                 **item,
                 "pid": 0,
@@ -204,12 +208,16 @@ class SyncFileTask:
             extractor: Extractor,
     ) -> list[dict]:
         """按任务选定的类型提取五要素、图片名称和表格名称。"""
-        items = extractor.run(html_path=html_path, types=types)
+        items = extractor.run(
+            html_path=html_path,
+            types=types,
+        )
         if (
             "file.text" in types and
             not any(
-                item["type"] == "file.text" and item["keyword"]
+                item["keyword"]
                 for item in items
+                if item["type"] == "file.text"
             )
         ):
             raise ValueError(f"文件 {file_id} 未提取到有效五要素")
@@ -220,7 +228,7 @@ class SyncFileTask:
     def run(
             self,
             task_id: str | int,
-    ) -> dict | None:
+    ) -> dict:
         tasks = self.store.query_task_from_dao(
             task_id=int(task_id),
         )
@@ -229,15 +237,17 @@ class SyncFileTask:
         task = tasks[0]
         stage = "校验同步参数"
         try:
-            if task["task_type"] != self.TASK_TYPE:
+            if task["task_type"] != self.TYPE:
                 raise ValueError(f"不支持的任务类型: {task['task_type']}")
             data = task["task_data"]
             if not data.get("file_id"):
                 raise ValueError("文件同步任务缺少 file_id")
-            file_ids = list(dict.fromkeys(
-                int(value)
-                for value in shared.util.list_(data["file_id"])
-            ))
+            file_ids = list(
+                dict.fromkeys(
+                    int(value)
+                    for value in shared.util.list_(data["file_id"])
+                )
+            )
             if min(file_ids) <= 0:
                 raise ValueError("file_id 必须为正整数")
             types = shared.util.list_(data.get("type_", "file.text"))
@@ -273,25 +283,53 @@ class SyncFileTask:
                 file = files[file_id]
                 target = f"文件 {file_id}（{file['file_name']}）"
                 stage = f"解析{target}"
-                self.store.log(task, f"开始{stage}")
-                html_path = self._parse(file, data)
+                self.store.log(
+                    task=task,
+                    remark=f"开始{stage}",
+                )
+                html_path = self._parse(
+                    file=file,
+                    data=data,
+                )
                 stage = f"提取{target}的内容"
-                self.store.log(task, f"开始{stage}")
-                items = self._extract(file_id, html_path, types, extractor)
-                chunks = self._chunks(file, items)
+                self.store.log(
+                    task=task,
+                    remark=f"开始{stage}",
+                )
+                items = self._extract(
+                    file_id=file_id,
+                    html_path=html_path,
+                    types=types,
+                    extractor=extractor,
+                )
+                chunks = self._chunks(
+                    file=file,
+                    items=items,
+                )
                 stage = f"保存{target}的提取结果和向量"
-                self.store.replace_chunks(file_id, types, chunks, vector)
+                self.store.replace_chunks(
+                    file_id=file_id,
+                    types=types,
+                    chunks=chunks,
+                    vector=vector,
+                )
                 knowledge_count = sum(
                     1
                     for chunk in chunks
-                    if chunk["type"] == "file.text" and chunk["keyword"]
+                    if (
+                        chunk["type"] == "file.text" and
+                        chunk["keyword"]
+                    )
                 )
                 results.append({
                     "file_id": file_id,
                     "chunk_count": len(chunks),
                     "knowledge_count": knowledge_count,
                 })
-                self.store.log(task, f"文件 {file_id} 同步完成，知识点 {knowledge_count} 条")
+                self.store.log(
+                    task=task,
+                    remark=f"文件 {file_id} 同步完成，知识点 {knowledge_count} 条",
+                )
         except Exception as ex:
             try:
                 self.store.log(
@@ -304,6 +342,12 @@ class SyncFileTask:
             raise
         return {
             "files": results,
-            "chunk_count": sum(item["chunk_count"] for item in results),
-            "knowledge_count": sum(item["knowledge_count"] for item in results),
+            "chunk_count": sum(
+                item["chunk_count"]
+                for item in results
+            ),
+            "knowledge_count": sum(
+                item["knowledge_count"]
+                for item in results
+            ),
         }
