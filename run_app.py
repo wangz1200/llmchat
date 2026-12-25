@@ -6,12 +6,14 @@
     python run_app.py -c config/config.yaml --workers 1 -d
 """
 
+from __future__ import annotations
 
 import argparse
+import multiprocessing
 import os
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
-import multiprocessing
 
 import uvicorn
 from fastapi import FastAPI
@@ -31,18 +33,22 @@ from app.api import task as task_api
 from app.api import vecotor as vector_api
 
 
-def positive_int(value: str) -> int:
-    value = int(value)
-    if value <= 0:
+def positive_int(
+        value: str,
+) -> int:
+    workers = int(value)
+    if workers <= 0:
         raise argparse.ArgumentTypeError("workers 必须大于 0")
-    return value
+    return workers
 
 
-def port_number(value: str) -> int:
-    value = int(value)
-    if not 1 <= value <= 65535:
+def port_number(
+        value: str,
+) -> int:
+    port = int(value)
+    if not 1 <= port <= 65535:
         raise argparse.ArgumentTypeError("port 必须在 1 到 65535 之间")
-    return value
+    return port
 
 
 def parse_args() -> argparse.Namespace:
@@ -70,7 +76,8 @@ def parse_args() -> argparse.Namespace:
         help="调试模式：开启代码热重载与 DEBUG 日志",
     )
     parser.add_argument(
-        "-p", "--port",
+        "-p",
+        "--port",
         type=port_number,
         help="服务端口，默认使用配置文件中的 server.port",
     )
@@ -86,28 +93,33 @@ if __name__ == "__main__":
         os.environ["LLMCHAT_SERVER_PORT"] = str(args.port)
 
 
-# 加载配置
-CONFIG_FILE = os.getenv("CONFIG_PATH", "./config/config.yaml")
-CONFIG = Config.load_from_yaml(file_path=CONFIG_FILE)
-CONFIG.root.path = str(Path(__file__).parent.absolute())
+_CONFIG_FILE = os.getenv("CONFIG_PATH", "./config/config.yaml")
+_CONFIG = Config.load_from_yaml(
+    file_path=_CONFIG_FILE,
+)
+_CONFIG.root.path = str(Path(__file__).parent.absolute())
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    """应用生命周期管理器
-
-    启动: 初始化数据库状态、服务与路由
-    关闭: 清理所有服务资源
-    """
+async def lifespan(
+        app: FastAPI,
+) -> AsyncGenerator[None, None]:
+    """依次初始化应用状态、向量集合、数据表、服务和路由。"""
     print("[startup] init state from config ...", flush=True)
-    state.init_from_config(config=CONFIG)
+    state.init_from_config(
+        config=_CONFIG,
+    )
     shared.auth.configure(
         secret_key=state.config.server.token_key,
     )
     print("[startup] init vector collections ...", flush=True)
-    collections = init_vector(state=state)
+    collections = init_vector(
+        state=state,
+    )
     for name, created in collections.items():
-        action = "created" if created else "loaded"
+        action = (
+            "created" if created else "loaded"
+        )
         print(f"[startup] vector collection {name}: {action}", flush=True)
     print("[startup] init store tables ...", flush=True)
     service.init(
@@ -115,30 +127,35 @@ async def lifespan(app: FastAPI):
     )
     app.state.state = state
     print("[startup] init services ...", flush=True)
-    services = [
+    for service_instance in (
         chat_service,
         file_service,
         task_service,
-    ]
-    for s in services:
-        s.init(state)
+    ):
+        service_instance.init(
+            state=state,
+        )
     print("[startup] init routes ...", flush=True)
-    chat_api.init(app)
-    file_api.init(app)
-    model_api.init(app)
-    task_api.init(app)
-    vector_api.init(app)
+    for api in (
+        chat_api,
+        file_api,
+        model_api,
+        task_api,
+        vector_api,
+    ):
+        api.init(
+            app=app,
+        )
     print("[startup] done", flush=True)
     yield
 
 
 def create_app() -> FastAPI:
-    """创建并配置 FastAPI 应用"""
+    """创建并配置 FastAPI 应用。"""
     app = FastAPI(
         lifespan=lifespan,
         debug=os.getenv("APP_DEBUG") == "1",
     )
-
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -149,29 +166,32 @@ def create_app() -> FastAPI:
     app.add_middleware(
         SessionMiddleware,
         secret_key=(
-            os.getenv("SESSION_SECRET_KEY")
-            or CONFIG.server.secret_key
-            or "secret_key"
+            os.getenv("SESSION_SECRET_KEY") or
+            _CONFIG.server.secret_key or
+            "secret_key"
         ),
     )
-
     return app
 
 
 def main(
         workers: int = 1,
         debug: bool = False,
-):
-    """主入口函数"""
+) -> None:
+    """启动 Uvicorn 服务。"""
     if debug:
         os.environ["APP_DEBUG"] = "1"
     uvicorn.run(
         app="run_app:app",
         host="0.0.0.0",
-        port=CONFIG.server.port,
-        workers=1 if debug else workers,
+        port=_CONFIG.server.port,
+        workers=(
+            1 if debug else workers
+        ),
         reload=debug,
-        log_level="debug" if debug else "info",
+        log_level=(
+            "debug" if debug else "info"
+        ),
         timeout_worker_healthcheck=60,
     )
 
