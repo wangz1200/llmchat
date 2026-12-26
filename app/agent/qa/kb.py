@@ -96,8 +96,12 @@ class RAG:
     def __init__(
             self,
             state: State,
+            embedding_score: float | None = None,
+            top_n: int = 20,
     ) -> None:
         self.state = state
+        self.embedding_score = embedding_score
+        self.top_n = top_n
         self.store = Store(
             state=self.state,
         )
@@ -141,10 +145,8 @@ class RAG:
             self,
             text: str,
             vector: str = "kb",
-            score: float | None = 0.7,
-            limit: int = 16_384,
     ) -> list[dict]:
-        """合并命中同一父片段的结果，从数据库读取文件信息和父片段正文。"""
+        """每组关键词按相似度最多召回 top_n 条，按父片段去重后从数据库读取原文。"""
         embedding = self.state.embedder.embed(
             text=text,
         )["data"][0]["embedding"]
@@ -153,8 +155,8 @@ class RAG:
             collection=vector,
             fields=["id", "pid", "file_id"],
             filter_="type == \"file.text\"",
-            score=score,
-            limit=limit,
+            score=self.embedding_score,
+            limit=self.top_n,
             nprobe=128,
         )
         if not hits:
@@ -251,14 +253,10 @@ class RAG:
             text: str,
             model: str,
             vector: str = "kb",
-            embedding_score: float | None = None,
             rerank_score: float = 0.8,
             rerank_concurrency: int = 4,
-            top_k: int = 20,
     ) -> list[dict]:
-        """每组关键词召回前 top_k 条，合并去重后用原问题精排原文。"""
-        if top_k < 1:
-            raise ValueError("top_k 必须大于 0")
+        """合并各组关键词召回的片段，去重后用原问题精排原文。"""
         terms = self._extract(
             question=text,
             model=model,
@@ -268,8 +266,6 @@ class RAG:
             for chunk in self._search(
                 text=term,
                 vector=vector,
-                score=embedding_score,
-                limit=top_k,
             ):
                 key = (chunk["file_id"], chunk["id"])
                 if (
@@ -406,18 +402,16 @@ sources 是本次原文的整数编号数组。
             state: State,
             model: str = "",
             thinking: bool = False,
-            chunk_score: float | None = None,
             rerank_score: float | None = None,
             files: list[int] | None = None,
             max_tokens: int = 0,
+            embedding_score: float | None = None,
+            top_n: int = 20,
     ) -> None:
         self.state = state
         self.model = model
         self.thinking = thinking
         self.max_tokens = max_tokens
-        self.embedding_score = (
-            0.7 if chunk_score is None else chunk_score
-        )
         self.rerank_score = (
             0.8 if rerank_score is None else rerank_score
         )
@@ -429,7 +423,11 @@ sources 是本次原文的整数编号数组。
                 vector=state.vector,
                 files=files,
             )
-        self.rag = RAG(state=rag_state)
+        self.rag = RAG(
+            state=rag_state,
+            embedding_score=embedding_score,
+            top_n=top_n,
+        )
         self.graph = self._build()
 
     def _invoke(
@@ -583,10 +581,7 @@ sources 是本次原文的整数编号数组。
         }
 
     def _search(self, question: str, keywords: str) -> list[dict]:
-        chunks = self.rag._search(
-            text=keywords,
-            score=self.embedding_score,
-        )
+        chunks = self.rag._search(text=keywords)
         if not chunks:
             return []
         ranked = self.rag._rerank(

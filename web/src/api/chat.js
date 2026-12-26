@@ -154,7 +154,6 @@ export async function* streamChat({
   useKb = true,
   useDb = false,
   deepThinking = false,
-  score = 0.7,
   sessionId = 0,
   signal,
 } = {}) {
@@ -191,7 +190,6 @@ export async function* streamChat({
         model,
         kb: !useDb && Boolean(useKb),
         thinking: Boolean(deepThinking),
-        score: Number(score) || 0,
         messages: null,
         db: useDb ? true : null,
       }),

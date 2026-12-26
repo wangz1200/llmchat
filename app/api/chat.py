@@ -4,7 +4,7 @@ import json
 
 import fastapi as fa
 from anyio import CancelScope
-from pydantic import AliasChoices, BaseModel, Field, StrictBool, StrictInt
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 from sse_starlette import EventSourceResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
@@ -49,12 +49,17 @@ class ChatReq(BaseModel):
         description="true 查询全部授权知识库，指定知识库 ID 或 ID 列表可限定范围，false 关闭知识库检索",
     )
     db: str | int | list[str | int] | bool | None = None
-    chunk_score: float = Field(
-        default=0.7,
+    embedding_score: float | None = Field(
+        default=None,
         ge=0,
         le=1,
-        validation_alias=AliasChoices("chunk_score", "score", "embedding_score"),
-        description="向量检索的最低相似度，默认 0.7。",
+        description="向量检索的最低相似度，默认不设阈值。",
+    )
+    top_n: int = Field(
+        default=20,
+        ge=1,
+        le=16_384,
+        description="每组关键词在精排前最多召回的向量条数。",
     )
     rerank_score: float | None = Field(
         default=None,
@@ -277,7 +282,8 @@ async def chat_req(
             thinking=req.thinking,
             kb=req.kb,
             db=req.db,
-            chunk_score=req.chunk_score,
+            embedding_score=req.embedding_score,
+            top_n=req.top_n,
             rerank_score=req.rerank_score,
         ),
         headers=STREAM_HEADERS,

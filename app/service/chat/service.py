@@ -373,11 +373,12 @@ class ChatService:
             user_id: str | int = 0,
             kb: str | int | list[str | int] | bool | None = None,
             db: str | int | list[str | int] | bool | None = None,
-            chunk_score: float = 0.7,
             thinking: bool = True,
             max_tokens: int = 0,
             recursion_limit: int = 32,
             rerank_score: float | None = None,
+            embedding_score: float | None = None,
+            top_n: int = 20,
     ) -> AsyncIterator[str]:
         if self.state is None or self.store is None:
             raise RuntimeError("ChatService 尚未初始化")
@@ -468,7 +469,8 @@ class ChatService:
                     state=self.state,
                     model=model,
                     thinking=thinking,
-                    chunk_score=chunk_score,
+                    embedding_score=embedding_score,
+                    top_n=top_n,
                     rerank_score=rerank_score,
                     files=files,
                     max_tokens=max_tokens,

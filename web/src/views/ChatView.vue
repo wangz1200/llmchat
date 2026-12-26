@@ -41,7 +41,6 @@ const modelsError = ref('')
 const model = ref('')
 const useKb = ref(true)
 const deepThinking = ref(false)
-const score = ref(0.7)
 const streaming = ref(false)
 const signal = ref(null)
 const search = ref('')
@@ -484,7 +483,6 @@ async function sendMessage(override, options = {}) {
       useKb: useKb.value,
       useDb: dataMode,
       deepThinking: deepThinking.value,
-      score: score.value,
       sessionId: session.id,
       signal: requestController.signal,
     })
@@ -889,13 +887,6 @@ onBeforeUnmount(() => {
                   <AppIcon name="sparkles" :size="14" />
                   深度思考
                 </button>
-              </div>
-              <div v-if="!dataMode" class="opt-ranges">
-                <label class="opt-range" title="知识库检索相似度阈值，越高越严格">
-                  检索阈值
-                  <input v-model.number="score" type="range" min="0" max="1" step="0.05" :disabled="streaming || !useKb" />
-                  <span class="mono">{{ Number(score).toFixed(2) }}</span>
-                </label>
               </div>
             </div>
 
@@ -1970,13 +1961,6 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.opt-ranges {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
-}
-
 .opt-select {
   display: inline-flex;
   flex: 0 0 auto;
@@ -2028,28 +2012,6 @@ onBeforeUnmount(() => {
 
 .opt-chip:disabled {
   opacity: 0.55;
-}
-
-.opt-range {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 8px;
-  color: var(--ink-400);
-  font-size: 11px;
-}
-
-.opt-range input[type='range'] {
-  width: 66px;
-  accent-color: var(--teal-500);
-}
-
-.opt-range .mono {
-  color: var(--ink-500);
-  font-size: 10.5px;
 }
 
 .composer-send {
@@ -2176,10 +2138,6 @@ onBeforeUnmount(() => {
   }
 
   .send-hint {
-    display: none;
-  }
-
-  .opt-range {
     display: none;
   }
 
