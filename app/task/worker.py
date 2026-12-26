@@ -9,12 +9,12 @@ from app.service.file.base import (
     QueryFileFromDao,
 )
 from app.service.file.extractor import Extractor
-from app.service.file.parser import PDF, Parser, PowerPoint, Word
+from app.service.file.parser import FILE_PARSERS, SERVER_BASE_URL, parse_file
 from app.service.task.base import QueryTaskFromDao
 from app.state import State
 
 
-_BASE_URL = "http://<#|BASE_URL|#>"
+_BASE_URL = SERVER_BASE_URL
 
 
 class _Store:
@@ -133,6 +133,7 @@ class SyncFileTask:
     """同步文件的五要素及其向量，按需保存图片和表格索引。"""
 
     TYPE = "file.sync"
+    SUPPORTED_EXTENSIONS = FILE_PARSERS.keys() - {"xlsx"}
 
     def __init__(
             self,
@@ -150,26 +151,14 @@ class SyncFileTask:
     ) -> str:
         file_id = str(file["file_id"])
         ext = file["file_ext"].strip().lstrip(".")
+        if ext.lower() not in self.SUPPORTED_EXTENSIONS:
+            raise ValueError(f"不支持同步的文件格式: {ext}")
         folder = self.state.file_dir / file_id
-        html_path = folder / f"{file_id}.html"
-        if (
-            not data.get("rebuild", True) and
-            html_path.is_file()
-        ):
-            return str(html_path)
-        parser: Parser
-        match ext.lower():
-            case "doc" | "docx" | "rtf":
-                parser = Word(self.state)
-            case "ppt" | "pptx":
-                parser = PowerPoint(self.state)
-            case "pdf":
-                parser = PDF(self.state)
-            case _:
-                raise ValueError(f"不支持同步的文件格式: {ext}")
-        parser.to_html(
+        html_path = parse_file(
             file_path=folder / f"{file_id}.{ext}",
+            state=self.state,
             vlm=str(data.get("vlm") or "").strip(),
+            rebuild=data.get("rebuild", True),
             base_url=f"{_BASE_URL}/file/{file_id}",
         )
         return str(html_path)
@@ -262,14 +251,6 @@ class SyncFileTask:
             vector = data.get("vector", "")
             if not vector:
                 raise ValueError("向量库参数不能为空")
-            stage = "初始化提取模型"
-            extractor = Extractor(
-                llm=self.state.lm[llm].to_langchain(
-                    thinking=bool(data.get("thinking", False)),
-                    temperature=float(data.get("temperature", 0)),
-                ),
-                chunk_size=int(data.get("chunk_size", 3000)),
-            )
             stage = "查询同步文件"
             files = {
                 file["file_id"]: file
@@ -278,10 +259,27 @@ class SyncFileTask:
             missing = set(file_ids) - files.keys()
             if missing:
                 raise ValueError(f"文件不存在: {sorted(missing)}")
+            extractor = None
             results = []
             for file_id in file_ids:
                 file = files[file_id]
                 target = f"文件 {file_id}（{file['file_name']}）"
+                ext = file["file_ext"].strip().lstrip(".").lower()
+                if ext not in self.SUPPORTED_EXTENSIONS:
+                    self.store.log(
+                        task=task,
+                        remark=f"跳过{target}，不支持同步 {ext} 格式",
+                    )
+                    continue
+                if extractor is None:
+                    stage = "初始化提取模型"
+                    extractor = Extractor(
+                        llm=self.state.lm[llm].to_langchain(
+                            thinking=bool(data.get("thinking", False)),
+                            temperature=float(data.get("temperature", 0)),
+                        ),
+                        chunk_size=int(data.get("chunk_size", 3000)),
+                    )
                 stage = f"解析{target}"
                 self.store.log(
                     task=task,

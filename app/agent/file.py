@@ -13,6 +13,7 @@ from langgraph.graph import END, START, StateGraph
 from app import shared
 from app.service.file.base import FileStore
 from app.service.file.extractor import Extractor
+from app.service.file.parser import FILE_PARSERS, SERVER_BASE_URL, parse_file
 from app.service.task.base import TaskProgress
 from app.shared.file.meta import FILE_META_SCHEMA_VERSION, extract_format_meta
 from app.state import State
@@ -28,7 +29,6 @@ FILE_CHUNK_TYPE = (
     FILE_IMAGE_TYPE,
     FILE_TABLE_TYPE,
 )
-SERVER_BASE_URL = "http://<#|SERVER_BASE_URL|#>"
 
 
 class SyncFileState(TypedDict, total=False):
@@ -196,21 +196,15 @@ class SyncFileAgent:
             rebuild: bool = True,
     ) -> Path:
         file_path = Path(file_path)
-        if not file_path.exists():
-            raise FileNotFoundError("文件不存在")
-        html_path = file_path.with_suffix(".html")
-        if rebuild or not html_path.is_file():
-            html = shared.file.parser.convert_file_to_html(
-                file_path=file_path,
-                vlm=self.state.lm.get(self.vlm if vlm is None else vlm, None),
-                base_url=f"{SERVER_BASE_URL}/file/{file_path.parent.name}",
-            )
-        else:
-            html = html_path.read_text(
-                encoding="utf-8",
-            )
+        html_path = parse_file(
+            file_path=file_path,
+            state=self.state,
+            vlm=self.vlm if vlm is None else vlm,
+            rebuild=rebuild,
+            base_url=f"{SERVER_BASE_URL}/file/{file_path.parent.name}",
+        )
         markdown_list = shared.file.parser.convert_html_to_md_list(
-            html=html,
+            html=html_path.read_text(encoding="utf-8"),
         )
         content = "\n\n".join(
             item for item in markdown_list if item
@@ -544,14 +538,21 @@ class SyncFileAgent:
             for chunk_type in self.type_:
                 if chunk_type not in FILE_CHUNK_TYPE:
                     raise ValueError(f"不支持的格式: {chunk_type}")
-            self.file_ids = file_ids
             files = self.store.query_file_from_dao(
-                file_id=self.file_ids,
+                file_id=file_ids,
             )
             files_by_id = {int(item["file_id"]): item for item in files}
-            missing_ids = [value for value in self.file_ids if value not in files_by_id]
+            missing_ids = [value for value in file_ids if value not in files_by_id]
             if missing_ids:
                 raise ValueError(f"文件不存在: {missing_ids}")
+            self.file_ids = []
+            for file_id in file_ids:
+                file = files_by_id[file_id]
+                ext = str(file.get("file_ext") or "").strip().lstrip(".").lower()
+                if ext not in FILE_PARSERS:
+                    self._log(f"跳过文件 {file_id}，不支持同步 {ext} 格式")
+                    continue
+                self.file_ids.append(file_id)
             return {
                 "files": [files_by_id[value] for value in self.file_ids],
                 "extracted": {file_id: {} for file_id in self.file_ids},
@@ -775,7 +776,11 @@ class SyncFileAgent:
         graph.add_node("vector", self._vector)
         graph.add_node("finish", self._finish)
         graph.add_edge(START, "prepare")
-        graph.add_edge("prepare", "parse")
+        graph.add_conditional_edges(
+            "prepare",
+            lambda state: "parse" if state["files"] else END,
+            ["parse", END],
+        )
         graph.add_edge("parse", "wiki")
         graph.add_edge("wiki", "text")
         graph.add_edge("text", "images")

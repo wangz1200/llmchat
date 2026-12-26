@@ -2,41 +2,15 @@ import base64
 import re
 from html import escape
 from pathlib import Path
-from threading import Lock
 from typing import Iterator
 
-from PIL import Image
-import pymupdf
 from bs4 import BeautifulSoup, Comment, Doctype, NavigableString, Tag
-from docling.datamodel.base_models import (
-    ConversionStatus,
-    InputFormat,
-)
-from docling.datamodel.pipeline_options import PdfPipelineOptions
-from docling.document_converter import (
-    DocumentConverter,
-    PdfFormatOption,
-)
-from docling_core.types.doc import (
-    ContentLayer,
-    DocItemLabel,
-    DoclingDocument,
-    GroupLabel,
-    ImageRef,
-    ImageRefMode,
-    PictureItem,
-    ProvenanceItem,
-    Size,
-    TableCell,
-    TableData,
-    TextItem,
-)
+from PIL import Image
 
 from app.shared.model import LLM
 
 
 SERVER_BASE_URL = "http://<|#SERVER_BASE_URL#|>"
-_PDF_TABLE_LOCK = Lock()
 
 IMAGE_DESCRIPTION_PROMPT = """# 图片解析
 
@@ -70,270 +44,6 @@ IMAGE_DESCRIPTION_PROMPT = """# 图片解析
 ## 输出前复查
 
 输出前核对名称、数值和对象是否对应，以及范围、条件和确定程度是否符合图面。"""
-
-
-def _save_picture(
-        picture: PictureItem,
-        image: Image.Image,
-        media_dir: Path,
-        index: int,
-        dpi: int,
-) -> Path:
-    path = media_dir / f"{index:06d}.png"
-    image.convert("RGBA").save(
-        path,
-        format="PNG",
-    )
-    picture.image = ImageRef(
-        mimetype="image/png",
-        dpi=dpi,
-        size=Size(
-            width=image.width,
-            height=image.height,
-        ),
-        uri=path.relative_to(media_dir.parent),
-    )
-    return path
-
-
-def _write_html(
-        file_path: Path,
-        document: DoclingDocument,
-        image_paths: dict[str, Path],
-        vlm: LLM | None,
-        base_url: str,
-) -> str:
-    base_url = base_url.rstrip("/")
-    html = document.export_to_html(
-        image_mode=ImageRefMode.REFERENCED,
-    )
-    soup = BeautifulSoup(
-        html,
-        "html.parser",
-    )
-    images = soup.find_all("img")
-    for image in images:
-        name = Path(str(image["src"]).replace("\\", "/")).name
-        image["src"] = f"{base_url}/media/{name}"
-        image["alt"] = ""
-        if vlm:
-            image["alt"] = extract_image_info(
-                file_path=image_paths[name],
-                vlm=vlm,
-            )
-    tables = soup.find_all("table")
-    index = 1
-    if tables:
-        table_dir = file_path.parent / "table"
-        table_dir.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
-        for table in tables:
-            name = f"{index:06d}.html"
-            table["src"] = f"{base_url}/table/{name}"
-            path = table_dir / name
-            path.write_text(
-                str(table),
-                encoding="utf-8",
-            )
-            index += 1
-    html = str(soup)
-    file_path.with_suffix(".html").write_text(
-        html,
-        encoding="utf-8",
-    )
-    return html
-
-
-def _pdf_region(
-        pdf: pymupdf.Document,
-        document: DoclingDocument,
-        provenance: ProvenanceItem,
-) -> tuple[pymupdf.Page, pymupdf.Rect]:
-    size = document.pages[provenance.page_no].size
-    bbox = provenance.bbox.to_top_left_origin(size.height)
-    page = pdf[provenance.page_no - 1]
-    scale = pymupdf.Matrix(
-        page.rect.width / size.width,
-        page.rect.height / size.height,
-    )
-    region = pymupdf.Rect(
-        bbox.l,
-        bbox.t,
-        bbox.r,
-        bbox.b,
-    ) * scale
-    return page, region & page.rect
-
-
-def _recover_pdf_tables(
-        pdf: pymupdf.Document,
-        document: DoclingDocument,
-) -> None:
-    for table in document.tables:
-        if (
-            not table.prov or
-            (
-                table.data.num_rows > 1 and
-                table.data.num_cols > 1
-            )
-        ):
-            continue
-        page, region = _pdf_region(
-            pdf,
-            document,
-            table.prov[0],
-        )
-        if region.is_empty:
-            continue
-        clip = (region + (-5, -5, 5, 5)) & page.rect
-        # PyMuPDF shares state between find_tables() and Table.extract().
-        with _PDF_TABLE_LOCK:
-            candidates = page.find_tables(
-                clip=clip,
-                strategy="lines_strict",
-            ).tables
-            if len(candidates) != 1:
-                continue
-            rows = candidates[0].extract()
-        # Replace only with an unambiguous rectangular grid of native cells.
-        if (
-            len(rows) < 2 or
-            len(rows[0]) < 2
-        ):
-            continue
-        if any(
-            len(row) != len(rows[0]) or
-            None in row
-            for row in rows
-        ):
-            continue
-        if not any(
-            cell.strip()
-            for row in rows
-            for cell in row
-        ):
-            continue
-        table.data = TableData(
-            num_rows=len(rows),
-            num_cols=len(rows[0]),
-            table_cells=[
-                TableCell(
-                    text=text,
-                    start_row_offset_idx=row_index,
-                    end_row_offset_idx=row_index + 1,
-                    start_col_offset_idx=col_index,
-                    end_col_offset_idx=col_index + 1,
-                )
-                for row_index, row in enumerate(rows)
-                for col_index, text in enumerate(row)
-            ],
-        )
-
-
-def _preserve_pdf_picture_headings(
-        document: DoclingDocument,
-        picture: PictureItem,
-) -> None:
-    # The HTML exporter does not emit ordinary children of a picture.
-    for ref in picture.children:
-        item = ref.resolve(document)
-        if (
-            isinstance(item, TextItem) and
-            item.label in {DocItemLabel.TITLE, DocItemLabel.SECTION_HEADER}
-        ):
-            if ref not in picture.captions:
-                picture.captions.append(ref)
-
-
-def _render_pdf_picture(
-        pdf: pymupdf.Document,
-        document: DoclingDocument,
-        picture: PictureItem,
-) -> Image.Image | None:
-    if not picture.prov:
-        return None
-    page, region = _pdf_region(
-        pdf,
-        document,
-        picture.prov[0],
-    )
-    if region.is_empty:
-        return None
-    pixmap = page.get_pixmap(
-        dpi=144,
-        clip=region,
-    )
-    return Image.frombytes(
-        "RGB",
-        (pixmap.width, pixmap.height),
-        pixmap.samples,
-    )
-
-
-def _convert_office_to_html(
-        file_path: str | Path,
-        input_format: InputFormat,
-        vlm: LLM | None,
-        base_url: str,
-) -> str:
-    file_path = Path(file_path).absolute()
-    format_name = input_format.value.upper()
-    if file_path.suffix.lower() != f".{input_format.value}":
-        raise ValueError(f"只支持 {format_name} 文件")
-    if not file_path.is_file():
-        raise FileNotFoundError(file_path)
-    converter = DocumentConverter(
-        allowed_formats=[input_format],
-    )
-    result = converter.convert(
-        source=file_path,
-    )
-    if result.status != ConversionStatus.SUCCESS:
-        raise ValueError(f"{format_name} 转换不完整: {result.status}: {result.errors}")
-    document = result.document
-    if input_format == InputFormat.XLSX:
-        for sheet in document.groups:
-            if (
-                sheet.label == GroupLabel.SHEET and
-                sheet.content_layer == ContentLayer.BODY
-            ):
-                document.add_heading(
-                    text=sheet.name,
-                    parent=sheet,
-                )
-                sheet.children.insert(
-                    0,
-                    sheet.children.pop(),
-                )
-    media_dir = file_path.parent / "media"
-    media_dir.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-    image_paths = {}
-    for picture in document.pictures:
-        image = picture.get_image(
-            doc=document,
-        )
-        if image is None:
-            continue
-        path = _save_picture(
-            picture=picture,
-            image=image,
-            media_dir=media_dir,
-            index=len(image_paths) + 1,
-            dpi=72,
-        )
-        image_paths[path.name] = path
-    return _write_html(
-        file_path=file_path,
-        document=document,
-        image_paths=image_paths,
-        vlm=vlm,
-        base_url=base_url,
-    )
 
 
 def _md_inline(
@@ -372,7 +82,7 @@ def _iter_md_blocks(
         container: Tag,
 ) -> Iterator[str]:
     headings = {"h1", "h2", "h3", "h4", "h5", "h6"}
-    containers = {"html", "body", "main", "div", "section", "article", "aside", "header", "footer"}
+    containers = {"html", "body", "main", "div", "section", "article", "aside", "header", "footer", "details", "summary"}
     preserved_blocks = {"table", "figure", "img", "ul", "ol", "dl", "pre", "blockquote", "hr"}
     block_tags = headings | containers | preserved_blocks | {"p"}
     inline = []
@@ -447,18 +157,33 @@ def extract_image_info(
     return description
 
 
+def convert_file_to_html(
+        file_path: str | Path,
+        vlm: LLM | None = None,
+        base_url: str = SERVER_BASE_URL,
+) -> str:
+    """兼容以模型对象调用的旧入口，所有格式共用服务层解析器。"""
+    # app.state 初始化时会先加载 app.shared，延迟导入避免循环依赖。
+    from app.service.file.parser import FILE_PARSERS
+    path = Path(file_path)
+    parser = FILE_PARSERS.get(path.suffix.lower().lstrip("."))
+    if parser is None:
+        raise ValueError(f"不支持的文件格式: {path.name}")
+    return parser().to_html(
+        file_path=path,
+        vlm=vlm,
+        base_url=base_url,
+    )
+
+
 def convert_docx_to_html(
         file_path: str | Path,
         vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
-    """转换 DOCX，保存 HTML、图片和表格，可选识别图片内容。"""
-    return _convert_office_to_html(
-        file_path=file_path,
-        input_format=InputFormat.DOCX,
-        vlm=vlm,
-        base_url=base_url,
-    )
+    if Path(file_path).suffix.lower() != ".docx":
+        raise ValueError("仅支持 DOCX 文件")
+    return convert_file_to_html(file_path, vlm, base_url)
 
 
 def convert_xlsx_to_html(
@@ -466,13 +191,9 @@ def convert_xlsx_to_html(
         vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
-    """按工作表顺序导出 XLSX 的 HTML、图片和表格。"""
-    return _convert_office_to_html(
-        file_path=file_path,
-        input_format=InputFormat.XLSX,
-        vlm=vlm,
-        base_url=base_url,
-    )
+    if Path(file_path).suffix.lower() != ".xlsx":
+        raise ValueError("仅支持 XLSX 文件")
+    return convert_file_to_html(file_path, vlm, base_url)
 
 
 def convert_pptx_to_html(
@@ -480,13 +201,9 @@ def convert_pptx_to_html(
         vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
-    """按幻灯片顺序导出 PPTX 的 HTML、图片和表格。"""
-    return _convert_office_to_html(
-        file_path=file_path,
-        input_format=InputFormat.PPTX,
-        vlm=vlm,
-        base_url=base_url,
-    )
+    if Path(file_path).suffix.lower() != ".pptx":
+        raise ValueError("仅支持 PPTX 文件")
+    return convert_file_to_html(file_path, vlm, base_url)
 
 
 def convert_pdf_to_html(
@@ -494,83 +211,9 @@ def convert_pdf_to_html(
         vlm: LLM | None = None,
         base_url: str = SERVER_BASE_URL,
 ) -> str:
-    """提取 PDF 的文字、图片和表格，按阅读顺序导出 HTML。"""
-    file_path = Path(file_path).absolute()
-    if file_path.suffix.lower() != ".pdf":
-        raise ValueError("只支持 PDF 文件")
-    if not file_path.is_file():
-        raise FileNotFoundError(file_path)
-    converter = DocumentConverter(
-        allowed_formats=[InputFormat.PDF],
-        format_options={
-            InputFormat.PDF: PdfFormatOption(
-                pipeline_options=PdfPipelineOptions(
-                    do_ocr=False,
-                    do_table_structure=True,
-                ),
-            ),
-        },
-    )
-    result = converter.convert(
-        source=file_path,
-    )
-    if result.status != ConversionStatus.SUCCESS:
-        raise ValueError(f"PDF 转换不完整: {result.status}: {result.errors}")
-    document = result.document
-    media_dir = file_path.parent / "media"
-    media_dir.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-    image_paths = {}
-    with pymupdf.open(file_path) as pdf:
-        _recover_pdf_tables(pdf, document)
-        for picture in document.pictures:
-            _preserve_pdf_picture_headings(document, picture)
-            image = _render_pdf_picture(pdf, document, picture)
-            if image is None:
-                continue
-            path = _save_picture(
-                picture=picture,
-                image=image,
-                media_dir=media_dir,
-                index=len(image_paths) + 1,
-                dpi=144,
-            )
-            image_paths[path.name] = path
-    return _write_html(
-        file_path=file_path,
-        document=document,
-        image_paths=image_paths,
-        vlm=vlm,
-        base_url=base_url,
-    )
-
-
-def convert_file_to_html(
-        file_path: str | Path,
-        vlm: LLM | None = None,
-        base_url: str = SERVER_BASE_URL,
-) -> str:
-    """按文件后缀选择转换函数，保存并返回 HTML。"""
-    file_path = Path(file_path)
-    suffix = file_path.suffix.lower()
-    match suffix:
-        case ".docx":
-            converter = convert_docx_to_html
-        case ".xlsx":
-            converter = convert_xlsx_to_html
-        case ".pptx":
-            converter = convert_pptx_to_html
-        case ".pdf":
-            converter = convert_pdf_to_html
-        case _:
-            raise ValueError(f"不支持的文件格式: {file_path.name}")
-    return converter(
-        file_path=file_path,
-        vlm=vlm,
-        base_url=base_url,
-    )
+    if Path(file_path).suffix.lower() != ".pdf":
+        raise ValueError("仅支持 PDF 文件")
+    return convert_file_to_html(file_path, vlm, base_url)
 
 
 def convert_html_to_md_list(

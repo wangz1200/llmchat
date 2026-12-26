@@ -5,13 +5,11 @@ from typing import Any, Literal
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-from docling.datamodel.vlm_engine_options import ApiVlmEngineOptions, VlmEngineType
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
 from langchain_qwq import ChatQwen
-from pydantic import AnyUrl
 
 
 __all__ = (
@@ -412,6 +410,8 @@ class LLM(Model):
             "extra_body": extra_body,
             **self._ssl_options(**kwargs),
         }
+        if "max_retries" in kwargs:
+            params["max_retries"] = kwargs["max_retries"]
         return ChatQwen(**params)
 
     def to_deepseek(
@@ -475,29 +475,6 @@ class LLM(Model):
             params["presence_penalty"] = kwargs.get("presence_penalty", self.presence_penalty)
             params["frequency_penalty"] = kwargs.get("frequency_penalty", self.frequency_penalty)
         return ChatOpenAI(**params)
-
-    def to_docling(
-            self,
-            **kwargs: Any,
-    ) -> ApiVlmEngineOptions:
-        base_url = kwargs.get("base_url", self.url).rstrip("/").removesuffix("/chat/completions")
-        api_key = kwargs.get("api_key", self.key)
-        thinking = kwargs.get("thinking", self.thinking)
-        temperature = kwargs.get("temperature", self.temperature)
-        params = {
-            "model": kwargs.get("model", self.model),
-            "max_tokens": kwargs.get("max_tokens", self.max_tokens) or self.MAX_TOKENS,
-            **self._thinking_params(self.provider, thinking),
-        }
-        if temperature is not None:
-            params["temperature"] = temperature
-        return ApiVlmEngineOptions(
-            engine_type=VlmEngineType.API,
-            url=AnyUrl(f"{base_url}/chat/completions"),
-            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
-            params=params,
-            timeout=kwargs.get("timeout", 120),
-        )
 
     def to_langchain(
             self,
